@@ -7266,14 +7266,18 @@ el('mf-chartanalyse').addEventListener('click', () => {
 // Jede Kachel hat eine Mindestgröße, damit ihr Inhalt immer vollständig hineinpasst. Größere Kacheln
 // zeigen einfach mehr Zeilen.
 const TAFEL_ZEILE = 84; // Höhe einer Rasterzeile in px (muss zu grid-auto-rows im CSS passen)
-const TAFEL_ABSTAND = 16;
+// Dichte Ansicht (Standard seit 30.11.2026, To-do K1): 8 px Abstand und kompakte Köpfe statt 16 px.
+let tafelDicht = true;
+try { tafelDicht = localStorage.getItem('tfDicht') !== '0'; } catch {}
+let TAFEL_ABSTAND = tafelDicht ? 8 : 16;
+let TAFEL_KOPF = tafelDicht ? 54 : 76; // Kopfzeile plus Innenabstand eines Widgets in px
 let tafelDaten = null;
 let tafelBearbeiten = false;
 const tafelPfade = new Set(); // welche Schnittstellen die Kacheln nutzen (fürs Auffrischen)
 
 function tafelApi(pfad) { tafelPfade.add(pfad); return api(pfad); }
 // Wie viele Listenzeilen passen in eine Kachel der Höhe h (Kopfzeile und Innenabstand abgezogen)
-const tafelZeilen = (h, zeile = 30, oben = 0) => Math.max(1, Math.floor((h * TAFEL_ZEILE + (h - 1) * TAFEL_ABSTAND - 76 - oben) / zeile));
+const tafelZeilen = (h, zeile = 30, oben = 0) => Math.max(1, Math.floor((h * TAFEL_ZEILE + (h - 1) * TAFEL_ABSTAND - TAFEL_KOPF - oben) / zeile));
 const heuteIso = () => isoLokal(new Date());
 const kurzEuro = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, signDisplay: 'always' });
 const tafelZeit = (iso) => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -8166,7 +8170,7 @@ Object.assign(KACHELN, {
       if (d.werte.length < 2) { box.innerHTML = `<p class="tf-unter">Keine ähnlichen Werte gefunden (${esc(d.quelle)}).</p>`; return; }
       const art = (t) => (t.basis ? 'basis' : depot.has(t.ticker) ? 'eigen' : 'andere');
       const reihen = d.werte.map((t, i) => ({ name: t.ticker, titel: `${t.name}: ${twProz(t.veraenderung)}`, werte: d.verlauf.reihen[t.ticker], klasse: art(t), rang: t.basis ? 3 : depot.has(t.ticker) ? 2 : 1, i }));
-      const breite = Math.max(260, box.clientWidth), gesamtH = h * TAFEL_ZEILE + (h - 1) * TAFEL_ABSTAND - 76;
+      const breite = Math.max(260, box.clientWidth), gesamtH = h * TAFEL_ZEILE + (h - 1) * TAFEL_ABSTAND - TAFEL_KOPF;
       const mitTabelle = w >= 6 && h >= 4;
       const tabZeilen = mitTabelle ? Math.min(d.werte.length, Math.max(3, Math.floor((gesamtH - 230) / 22))) : 0;
       const bildH = Math.max(120, gesamtH - 64 - (mitTabelle ? tabZeilen * 22 + 26 : 0));
@@ -8209,7 +8213,7 @@ Object.assign(KACHELN, {
         return { name: x.ticker, titel: `${x.ticker} ${x.datum}: Reaktion ${twProz(x.reaktion)}`, werte, klasse: x.basis ? 'basis' : depot.has(x.ticker) ? 'eigen' : 'andere', rang: x.basis ? 3 : 1 };
       });
       if (d.mittel) reihen.push({ name: 'Ø', titel: 'Durchschnitt der ähnlichen Werte', werte: d.mittel, klasse: 'mittel', rang: 2 });
-      const breite = Math.max(260, box.clientWidth), gesamtH = h * TAFEL_ZEILE + (h - 1) * TAFEL_ABSTAND - 76;
+      const breite = Math.max(260, box.clientWidth), gesamtH = h * TAFEL_ZEILE + (h - 1) * TAFEL_ABSTAND - TAFEL_KOPF;
       const listeH = h >= 4 ? Math.min(d.werte.length, 4) * 22 : 0;
       const bild = twLinienBild(breite, Math.max(110, gesamtH - 44 - listeH), Array.from({ length: n }), reihen, {
         etiketten: true, nullwert: 0, marke: d.vor, achse: [[0, `−${d.vor} T.`], [d.vor, 'Zahlen'], [n - 1, `+${d.nach} T.`]],
@@ -8297,7 +8301,7 @@ Object.assign(KACHELN, {
       if (d.fehler) { box.innerHTML = `<p class="tf-unter">${esc(d.fehler)}</p>`; return; }
       const abstand = d.cagr_kurs !== null && d.cagr_kennzahl !== null ? d.cagr_kurs - d.cagr_kennzahl : null;
       const fazit = abstand === null ? '' : abstand > 8 ? 'Der Kurs ist deutlich schneller gestiegen als der Gewinn: die Bewertung ist gestiegen.' : abstand < -8 ? 'Der Gewinn ist schneller gewachsen als der Kurs: die Bewertung ist gesunken.' : 'Kurs und Gewinn sind etwa im Gleichschritt gewachsen.';
-      const breite = Math.max(240, box.clientWidth), hoehe = Math.max(90, h * TAFEL_ZEILE + (h - 1) * TAFEL_ABSTAND - 76 - 160);
+      const breite = Math.max(240, box.clientWidth), hoehe = Math.max(90, h * TAFEL_ZEILE + (h - 1) * TAFEL_ABSTAND - TAFEL_KOPF - 160);
       const norm = (r) => { const s = r.werte.find((v) => v); return r.werte.map((v) => (v && s ? (v / s) * 100 : null)); };
       const kurs = d.kurs, kz = d.kennzahl_reihe;
       let bild = '';
@@ -8338,7 +8342,7 @@ Object.assign(KACHELN, {
       const sma = v.map((_, i) => (i >= 199 ? v.slice(i - 199, i + 1).reduce((s, x) => s + x, 0) / 200 : null));
       const vor = (k) => (v.length > k ? (v.at(-1) / v.at(-1 - k) - 1) * 100 : null);
       const ueber = sma.at(-1) !== null && v.at(-1) > sma.at(-1);
-      const breite = Math.max(240, box.clientWidth), hoehe = Math.max(90, h * TAFEL_ZEILE + (h - 1) * TAFEL_ABSTAND - 76 - 70);
+      const breite = Math.max(240, box.clientWidth), hoehe = Math.max(90, h * TAFEL_ZEILE + (h - 1) * TAFEL_ABSTAND - TAFEL_KOPF - 70);
       box.innerHTML = `<p class="tw-fazit">${esc(ctx.ticker)} liegt gegen ${esc(ctx.gegen)} ${ueber ? 'über' : 'unter'} dem 200-Tage-Schnitt des Verhältnisses: ${ueber ? `${esc(ctx.ticker)} führt` : `${esc(ctx.gegen)} führt`}.</p>
         ${twLinienBild(breite, hoehe, d, [{ name: 'Verhältnis', werte: v, klasse: 'basis', rang: 2 }, { name: '200 T.', werte: sma, klasse: 'mittel', rang: 1 }], { nullwert: 100, format: (x) => gz0.format(x), achse: [[0, datumKurz(d[0])], [d.length - 1, datumKurz(d.at(-1))]] })}
         <p class="tw-reihe"><span>Monat <b class="${klasse(vor(21))}">${twProz(vor(21))}</b></span><span>3 M. <b class="${klasse(vor(63))}">${twProz(vor(63))}</b></span><span>Jahr <b class="${klasse(vor(252))}">${twProz(vor(252))}</b></span></p>`;
@@ -8878,9 +8882,54 @@ function zeichneTafel() {
   el('tf-hinweis').textContent = tafelBearbeiten && Array.isArray(lay.handy) ? 'Auf dem Handy hat dieses Layout eine eigene Reihenfolge. Änderungen hier verschieben dort nichts.' : '';
   el('tf-wie-computer').hidden = true;
   // Reihenfolge im Dokument = von oben links nach unten rechts
+  raster.classList.toggle('dicht', tafelDicht);
   raster.replaceChildren(...[...tfAnzeigeListe(lay)].sort(nachLage).map(kachelKnoten));
-  tafelKnoten().forEach(kachelFuellen);
+  tafelKnoten().forEach((n) => kachelFuellen(n).then(() => { n.fertig = true; tfEinpassenBald(lay); }));
   tafelVorratZeichnen();
+}
+// Einpassen, sobald Widgets fertig geladen sind (gebündelt, damit nicht jedes einzeln alles verschiebt)
+let tfEinpassUhr = null;
+function tfEinpassenBald(lay) {
+  if (tafelBearbeiten) return;
+  clearTimeout(tfEinpassUhr);
+  tfEinpassUhr = setTimeout(() => tfEinpassen(lay), 250);
+}
+
+// Automatische Höhe (nur in der Anzeige, gespeichert bleibt die Anordnung): Widgets, deren Inhalt
+// deutlich kürzer ist als ihr Platz, werden so hoch wie nötig angezeigt; die anderen rutschen nach oben.
+// Listen und Charts rechnen ihre Zeilen aus der Höhe und füllen den Platz ohnehin.
+function tfEinpassen(lay) {
+  if (tafelBearbeiten || tfHandy() || tafelLayout() !== lay || el('seite-tafel').hidden) return;
+  const knoten = tafelKnoten();
+  let geaendert = false;
+  for (const n of knoten) {
+    const inhalt = n.querySelector('.tf-inhalt');
+    if (!n.fertig || !inhalt || !inhalt.children.length) continue;
+    const oben = inhalt.getBoundingClientRect().top;
+    const unten = Math.max(...[...inhalt.children].map((c) => c.getBoundingClientRect().bottom));
+    const kopf = n.getBoundingClientRect().height - inhalt.getBoundingClientRect().height;
+    const noetig = kopf + (unten - oben) + 6;
+    const h = Math.max(mindest(n.kachel)[1], Math.ceil((noetig + TAFEL_ABSTAND) / (TAFEL_ZEILE + TAFEL_ABSTAND)));
+    if (h < n.kachel.h) {
+      if (lay.kacheln.includes(n.kachel)) n.kachel = { ...n.kachel };
+      n.kachel.h = h;
+      geaendert = true;
+    }
+  }
+  if (!geaendert) return;
+  // Alle Widgets als Kopie (sonst würde das Nachrücken die gespeicherte Lage ändern), dann nach oben schieben
+  for (const n of knoten) if (lay.kacheln.includes(n.kachel)) n.kachel = { ...n.kachel };
+  tafelOrdnen(knoten.map((n) => n.kachel));
+  knoten.forEach((n) => { setzeKachelGroesse(n); n.gefuellt = `${n.kachel.w}x${n.kachel.h}`; });
+}
+function tfDichtSetzen(an) {
+  tafelDicht = an;
+  TAFEL_ABSTAND = an ? 8 : 16;
+  TAFEL_KOPF = an ? 54 : 76;
+  try { localStorage.setItem('tfDicht', an ? '1' : '0'); } catch {}
+  el('tf-dicht').setAttribute('aria-pressed', String(an));
+  el('tf-dicht').textContent = an ? 'Dicht' : 'Luftig';
+  zeichneTafel();
 }
 
 async function ladeTafel() {
@@ -9123,6 +9172,9 @@ el('tf-vorrat').addEventListener('pointerdown', (e) => {
 
 el('tf-bearbeiten').addEventListener('click', () => { tafelBearbeiten = !tafelBearbeiten; zeichneTafel(); });
 el('tf-arbeitsplatz').addEventListener('click', tfVorlagenZeigen);
+el('tf-dicht').addEventListener('click', () => tfDichtSetzen(!tafelDicht));
+el('tf-dicht').setAttribute('aria-pressed', String(tafelDicht));
+el('tf-dicht').textContent = tafelDicht ? 'Dicht' : 'Luftig';
 el('tf-layout').addEventListener('change', (e) => { tafelDaten.aktiv = e.target.value; tafelSpeichern(); zeichneTafel(); });
 el('tf-neu').addEventListener('click', () => {
   const name = prompt('Name des neuen Layouts, z. B. "Earnings-Tag":')?.trim().slice(0, 40);
@@ -18870,3 +18922,123 @@ el('tf-wie-computer').addEventListener('click', () => {
 
 // Wechsel zwischen Handy und großem Bildschirm (Fenster drehen oder verkleinern): neu zeichnen
 matchMedia('(max-width: 760px)').addEventListener('change', () => { if (tafelDaten && !el('seite-tafel').hidden) zeichneTafel(); });
+
+// ---- Einzelwert-Fenster (To-do K16): alles zu einem Wert in einem Fenster ----
+// Nutzt die Widgets vom Arbeitsplatz „Ausblick Einzelwert“: oben Kurs und Lage, gleich darunter die News,
+// dann Erwartung, Position, Chart, Zahlen, Optionen usw. Was zum Wert nicht passt, fällt weg.
+const WF_TEILE = [['w-kopf', 12, 2], ['w-news', 7, 5], ['w-position', 5, 5], ['w-erwartet', 4, 4], ['w-chart', 4, 3], ['w-zahlen', 4, 4],
+  ['w-spanne', 6, 4], ['w-aehnlich', 6, 5], ['w-vola', 4, 3], ['gamma', 4, 2], ['w-optionen', 4, 3], ['w-relativ', 4, 3], ['w-fund', 4, 3],
+  ['w-rsi', 4, 3], ['w-volumen', 4, 3], ['w-insider', 4, 3], ['w-aehnlich-zahlen', 8, 4]];
+function wfDialog() {
+  let d = el('wf-dialog');
+  if (d) return d;
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="wf-dialog" class="wf-dialog" aria-labelledby="wf-titel">
+    <div class="wf-kopf"><h2 id="wf-titel"></h2><div class="wf-knoepfe"><button class="knopf" type="button" data-wf="chart">Chartanalyse</button><button class="knopf" type="button" data-wf="arbeitsplatz">Als Arbeitsplatz</button><button class="knopf" type="button" data-wf="zu" aria-label="Schließen">×</button></div></div>
+    <div class="wf-raster" id="wf-raster"></div></dialog>`);
+  d = el('wf-dialog');
+  d.addEventListener('click', (e) => {
+    const k = e.target.closest('[data-wf]')?.dataset.wf;
+    if (k === 'zu' || e.target === d) d.close();
+    if (k === 'chart') { caWahl.ticker = d.dataset.ticker; d.close(); location.hash = '#chartanalyse'; }
+    if (k === 'arbeitsplatz') { d.close(); wfAlsArbeitsplatz(d.dataset.ticker, d.dataset.name); }
+  });
+  return d;
+}
+async function wfOeffnen(ticker) {
+  ticker = String(ticker || '').trim().toUpperCase();
+  if (!/^[A-Z0-9.^=\-]{1,15}$/.test(ticker)) return;
+  const d = wfDialog();
+  d.dataset.ticker = ticker;
+  el('wf-titel').textContent = ticker;
+  el('wf-raster').innerHTML = '<p class="sekundaer">Wird geladen …</p>';
+  if (!d.open) d.showModal();
+  const ctx = await api(`/api/bezug?id=${encodeURIComponent(ticker)}`).catch(() => ({ fehler: 'Der Wert konnte nicht geladen werden.' }));
+  if (d.dataset.ticker !== ticker) return;
+  if (ctx.fehler) { el('wf-raster').innerHTML = `<p class="meldung">${esc(ctx.fehler)}</p>`; return; }
+  d.dataset.name = ctx.name;
+  el('wf-titel').textContent = `${ctx.name} (${ticker})`;
+  const teile = WF_TEILE.filter(([art]) => KACHELN[art] && (!KACHELN[art].passt || KACHELN[art].passt(ctx)));
+  el('wf-raster').innerHTML = teile.map(([art, w]) => `<article class="tf-kachel wf-teil" style="--w:${w}" data-art="${art}"><header><span class="tf-titel">${esc(tfTitel(art, ctx))}</span></header><div class="tf-inhalt"><p class="tf-unter">Wird geladen …</p></div></article>`).join('');
+  el('wf-raster').querySelectorAll('.wf-teil').forEach(async (n) => {
+    const [art, w, h] = teile.find(([a]) => a === n.dataset.art);
+    try { await KACHELN[art].zeige(n.querySelector('.tf-inhalt'), w, h, ctx); } catch { n.querySelector('.tf-inhalt').innerHTML = '<p class="tf-unter">Die Daten sind gerade nicht verfügbar.</p>'; }
+  });
+}
+function wfAlsArbeitsplatz(ticker, name) {
+  location.hash = '#tafel';
+  const start = () => {
+    if (!tafelDaten) { setTimeout(start, 300); return; }
+    const vorhanden = tafelDaten.layouts.find((l) => l.vorlage === 'e');
+    if (vorhanden) { vorhanden.bezug = { art: 'wert', id: ticker, name: name || ticker }; tafelDaten.aktiv = vorhanden.name; tafelSpeichern(); zeichneTafel(); }
+    else { tfVorlageAnlegen('e'); tafelLayout().bezug = { art: 'wert', id: ticker, name: name || ticker }; tafelSpeichern(); zeichneTafel(); }
+  };
+  start();
+}
+
+// ---- Befehlszeile (To-do K2): Strg+K oder „/“ von überall ----
+// „MU“ öffnet das Einzelwert-Fenster, „MU CH“ die Chartanalyse, „MU FA“ die Fundamentalanalyse, „MU GX“ Gamma,
+// „MU VOL“ Volatilität, „MU SZ“ den Szenario-Rechner. Seiten per Kürzel oder Name („RISK“, „kalender“).
+const BF_SEITEN = [['DASH', 'tafel', 'Dashboard'], ['POS', 'uebersicht', 'Positionen'], ['GV', 'performance', 'Gewinn & Verlust'], ['VERT', 'verteilung', 'Verteilung'],
+  ['MKT', 'maerkte', 'Märkte'], ['MT', 'bewegung', 'Markttreiber'], ['SEK', 'sektoren', 'Sektoren'], ['TH', 'themen', 'Themen'], ['ROT', 'rotation', 'Sektorrotation'],
+  ['NEWS', 'news', 'News'], ['KAL', 'kalender', 'Kalender'], ['EM', 'earnings-moves', 'Earnings-Moves'], ['CS', 'earnings-sheet', 'Cheat Sheet'], ['MAKRO', 'makrodaten', 'Makro-Daten'],
+  ['PROG', 'prognosen', 'Prognosen'], ['RISK', 'risiko', 'Risiko'], ['VOLA', 'vola', 'Volatilität'], ['GAMMA', 'gamma', 'Gamma-Exposure'], ['STRESS', 'stresstest', 'Stresstest'],
+  ['THESEN', 'thesen', 'Thesen'], ['WL', 'watchlist', 'Watchlist'], ['JOUR', 'journal', 'Journal'], ['SM', 'stil', 'Smart Money'], ['REG', 'regime', 'Markt-Regime'],
+  ['WK', 'weltkarte', 'Weltkarte'], ['HANDEL', 'handel', 'Handel'], ['FUND', 'fundament', 'Fundamental'], ['ES', 'eventstudie', 'Event Study'], ['SZ', 'szenario', 'Szenario-Rechner'],
+  ['ZINS', 'zinsen', 'Zinsen & Assets'], ['MC', 'montecarlo', 'Monte-Carlo'], ['STATUS', 'status', 'Status']];
+const BF_WERT = { '': ['Alles zu diesem Wert', (t) => wfOeffnen(t)], W: ['Alles zu diesem Wert', (t) => wfOeffnen(t)],
+  CH: ['Chartanalyse', (t) => { caWahl.ticker = t; location.hash = '#chartanalyse'; }],
+  FA: ['Fundamental', (t) => { fu.ticker = t; fu.teil = 'aktie'; try { fuMerken(); } catch {} location.hash = '#fundament'; }],
+  GX: ['Gamma-Exposure', (t) => { gxWahl.ticker = t; try { localStorage.setItem('gxTicker', t); } catch {} location.hash = '#gamma'; }],
+  VOL: ['Volatilität', (t) => { gxWahl.ticker = t; try { localStorage.setItem('gxTicker', t); } catch {} location.hash = '#vola'; }],
+  CF: ['Chart-Fenster', (t) => mfOeffnen(t, t)] };
+function bfVorschlaege(text) {
+  const roh = text.trim();
+  if (!roh) return [...BF_SEITEN.slice(0, 8).map(([k, z, n]) => ({ text: n, kuerzel: k, tun: () => { location.hash = `#${z}`; } })),
+    { text: 'Tipp: Ticker eingeben (z. B. MU), dahinter CH, FA, GX, VOL oder CF', kuerzel: '', tun: null }];
+  const [a, b = ''] = roh.toUpperCase().split(/\s+/);
+  const aus = [];
+  const seiten = BF_SEITEN.filter(([k, , n]) => k.startsWith(a) || n.toUpperCase().includes(roh.toUpperCase()));
+  if (/^[A-Z0-9.^=\-]{1,15}$/.test(a)) {
+    const befehle = b ? Object.entries(BF_WERT).filter(([k]) => k && k.startsWith(b)) : Object.entries(BF_WERT).filter(([k]) => k !== 'W');
+    befehle.forEach(([k, [n, f]]) => aus.push({ text: `${a} · ${n}`, kuerzel: `${a}${k ? ` ${k}` : ''}`, tun: () => f(a) }));
+  }
+  if (!b) seiten.forEach(([k, z, n]) => aus.push({ text: n, kuerzel: k, tun: () => { location.hash = `#${z}`; } }));
+  // Exaktes Seiten-Kürzel geht vor dem Ticker gleichen Namens (z. B. NEWS)
+  if (!b && BF_SEITEN.some(([k]) => k === a)) aus.sort((x, y) => (y.kuerzel === a && !y.text.includes('·')) - (x.kuerzel === a && !x.text.includes('·')));
+  return aus.slice(0, 10);
+}
+function bfOeffnen() {
+  let d = el('bf-dialog');
+  if (!d) {
+    document.body.insertAdjacentHTML('beforeend', `<dialog id="bf-dialog" class="bf-dialog" aria-label="Befehlszeile"><input id="bf-eingabe" type="text" autocomplete="off" spellcheck="false" placeholder="Ticker oder Seite, z. B. MU · MU CH · RISK" aria-controls="bf-liste"><ul id="bf-liste" role="listbox"></ul></dialog>`);
+    d = el('bf-dialog');
+    const inp = el('bf-eingabe');
+    let auswahl = 0, liste = [];
+    const zeichnen = () => {
+      liste = bfVorschlaege(inp.value);
+      auswahl = Math.min(auswahl, Math.max(0, liste.length - 1));
+      el('bf-liste').innerHTML = liste.map((x, i) => `<li role="option" data-i="${i}" class="${i === auswahl && x.tun ? 'an' : ''}${x.tun ? '' : ' tipp'}"><span>${esc(x.text)}</span>${x.kuerzel ? `<kbd>${esc(x.kuerzel)}</kbd>` : ''}</li>`).join('');
+    };
+    const ausfuehren = (x) => { if (!x?.tun) return; d.close(); x.tun(); };
+    inp.addEventListener('input', () => { auswahl = 0; zeichnen(); });
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); auswahl = Math.min(liste.length - 1, auswahl + 1); zeichnen(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); auswahl = Math.max(0, auswahl - 1); zeichnen(); }
+      else if (e.key === 'Enter') { e.preventDefault(); ausfuehren(liste[auswahl]); }
+    });
+    el('bf-liste').addEventListener('click', (e) => { const li = e.target.closest('li[data-i]'); if (li) ausfuehren(liste[+li.dataset.i]); });
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+    d.zeichnen = zeichnen;
+  }
+  el('bf-eingabe').value = '';
+  d.zeichnen();
+  d.showModal();
+  el('bf-eingabe').focus();
+}
+document.addEventListener('keydown', (e) => {
+  const tippt = e.target.closest?.('input, textarea, select, [contenteditable="true"]');
+  if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !tippt && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); bfOeffnen(); }
+});
+
+el('bf-knopf')?.addEventListener('click', bfOeffnen);
+el('mf-alles')?.addEventListener('click', () => { el('mf-dialog').close(); wfOeffnen(mf.ticker); });
