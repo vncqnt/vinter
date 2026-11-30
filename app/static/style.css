@@ -45,6 +45,8 @@
 }
 
 * { box-sizing: border-box; margin: 0; }
+/* Der Rücksetzer oben nimmt Dialogen ihr "margin: auto": ohne diese Zeile kleben Fenster oben links */
+dialog:modal { margin: auto; }
 
 html {
   /* "Helvetica Neue" steht hinter den Windows-Schriften: Auf diesem PC ist sie nur in Fett installiert,
@@ -1889,11 +1891,28 @@ body.auf-home.tag-neutral { --hinter-farbe: var(--marke-neutral); }
 .tafel.dicht .tf-zahl { font-size: 1.5rem; }
 .tafel.dicht .tf-unter { margin-top: .15rem; font-size: .75rem; }
 .tafel.dicht .tf-liste > div { min-height: 22px; }
+.sb-karten { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .75rem; }
+.sb-karte .tw-reihe { margin-top: .1rem; }
+.sb-name { margin: 0; font-size: .875rem; display: flex; justify-content: space-between; gap: .5rem; }
+.sb-name b { font-family: "Space Mono", ui-monospace, monospace; font-weight: 400; }
+.sb-spanne { position: relative; height: 4px; margin: .45rem 0 .3rem; border-radius: 2px; background: color-mix(in srgb, var(--text) 10%, transparent); }
+.sb-spanne i { position: absolute; top: -3px; width: 2px; height: 10px; margin-left: -1px; background: var(--text); }
+.sb-unten { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; margin-top: .75rem; padding-top: .6rem; border-top: 1px solid var(--linie); }
+.sb-kopf { margin: 0 0 .35rem; font-size: .75rem; color: var(--grau); }
+.ua-liste { display: flex; flex-direction: column; gap: 2px; }
+.ua-zeile { display: grid; grid-template-columns: 3.6rem 1fr 2rem 3rem 4rem; gap: .5rem; align-items: center; padding: 2px 4px; font: inherit; font-size: .75rem; color: var(--text); text-align: right; background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
+.ua-zeile:hover { background: color-mix(in srgb, var(--akzent) 10%, transparent); }
+.ua-zeile .ua-t { text-align: left; font-family: "Space Mono", ui-monospace, monospace; }
+.ua-zeile b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.ua-zeile em { font-style: normal; font-variant-numeric: tabular-nums; color: var(--grau); }
+.ua-zeile em.plus { color: var(--gewinn); } .ua-zeile em.minus { color: var(--verlust); }
 .bf-knopf { display: inline-flex; align-items: center; gap: .4rem; margin-left: 1rem; padding: .3rem .6rem; font: inherit; font-size: .8125rem; color: var(--grau); background: transparent; border: 1px solid var(--linie); border-radius: 8px; cursor: pointer; }
 .bf-knopf:hover { color: var(--text); }
 .bf-knopf kbd, .bf-dialog kbd { font-family: "Space Mono", ui-monospace, monospace; font-size: .6875rem; padding: 1px 5px; border: 1px solid var(--linie); border-radius: 4px; color: var(--grau); }
 @media (max-width: 560px) { .bf-knopf kbd { display: none; } .bf-knopf { margin-left: .5rem; } }
-.bf-dialog { width: min(36rem, calc(100vw - 2rem)); margin: 12vh auto auto; padding: .5rem; border: 1px solid var(--linie); border-radius: 14px; background: var(--karte-fest); color: var(--text); }
+.bf-dialog { width: min(36rem, calc(100vw - 2rem)); }
+.bf-dialog:modal { margin: 12vh auto auto; }
+.bf-dialog { padding: .5rem; border: 1px solid var(--linie); border-radius: 14px; background: var(--karte-fest); color: var(--text); }
 .bf-dialog::backdrop { background: rgba(0, 0, 0, .55); }
 .bf-dialog input { width: 100%; box-sizing: border-box; padding: .7rem .8rem; font: inherit; font-size: 1rem; color: var(--text); background: transparent; border: 0; border-bottom: 1px solid var(--linie); outline: none; }
 .bf-dialog ul { list-style: none; margin: .4rem 0 0; padding: 0; max-height: 50vh; overflow-y: auto; }

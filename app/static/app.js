@@ -8489,6 +8489,46 @@ Object.assign(KACHELN, {
     },
   },
 });
+
+// ---- Session-Briefing (K5) und Ungewöhnliche Aktivität (K6) ----
+Object.assign(KACHELN, {
+  session: {
+    titel: 'Session-Briefing', ziel: '#bewegung', min: [6, 3], std: [12, 5],
+    async zeige(box, w, h) {
+      const d = await tafelApi('/api/session');
+      if (d.fehler || !d.karten?.length) { box.innerHTML = `<p class="tf-unter">${esc(d.fehler ?? 'Keine Kurse.')}</p>`; return; }
+      const karten = d.karten.map((k) => `<div class="sb-karte">
+        <p class="sb-name">${esc(k.name)} <b class="${klasse(k.tag)}">${twProz(k.tag)}</b></p>
+        <p class="tw-reihe"><span>seit Eröffnung <b class="${klasse(k.seit_eroeffnung)}">${twProz(k.seit_eroeffnung)}</b></span><span>Lücke <b class="${klasse(k.luecke)}">${twProz(k.luecke)}</b></span></p>
+        <div class="sb-spanne" title="Lage in der Tagesspanne ${twZahl(k.tief)} – ${twZahl(k.hoch)}"><i style="left:${(k.lage * 100).toFixed(0)}%"></i></div>
+        ${mfMini(k.verlauf)}<p class="tf-unter">${esc(k.satz)}</p></div>`).join('');
+      let unten = '';
+      if (h >= 5) {
+        const [news, makro, ern] = await Promise.all([tafelApi('/api/nachrichten/geschichten?stunden=24').catch(() => ({})), tafelApi('/api/makro').catch(() => ({})), tafelApi('/api/earnings/markt').catch(() => ({}))]);
+        const seit = new Date(Date.now() - 20 * 3600e3).toISOString();
+        const gesch = (news.markt ?? []).filter((s) => s.erstes >= seit).sort((a, b) => b.score - a.score).slice(0, 5).sort((a, b) => a.erstes.localeCompare(b.erstes));
+        const heute = heuteIso(), morgen = isoLokal(new Date(Date.now() + 864e5));
+        const termine = (makro.termine ?? []).filter((x) => x.datum === heute || x.datum === morgen).slice(0, 4);
+        const zahlen = (ern.termine ?? []).filter((x) => x.datum === heute || x.datum === morgen).sort((a, b) => (b.boersenwert ?? 0) - (a.boersenwert ?? 0)).slice(0, 6);
+        unten = `<div class="sb-unten"><div><p class="sb-kopf">Seit gestern Abend</p>${gesch.length ? `<div class="tw-news">${gesch.map((s) => `<div><time>${tafelTagZeit(s.erstes)}</time><span>${esc(s.titel)}</span><small>${gz0.format(s.score)}</small></div>`).join('')}</div>` : '<p class="tf-unter">Keine wichtigen Geschichten.</p>'}</div>
+          <div><p class="sb-kopf">Was noch kommt</p><div class="tf-liste">${termine.map((x) => `<div><em>${x.datum === heute ? 'heute' : 'morgen'}</em><span>${esc(x.name)}</span><small>${esc(x.uhrzeit ?? '')}</small></div>`).join('')}${zahlen.map((x) => `<div class="${x.eigen ? 'tf-eigen' : ''}"><em>${x.datum === heute ? 'heute' : 'morgen'}</em><span>Zahlen ${esc(x.name)}</span><small>${esc(x.sitzung ?? '')}</small></div>`).join('')}</div>${termine.length + zahlen.length ? '' : '<p class="tf-unter">Heute und morgen nichts Großes.</p>'}</div></div>`;
+      }
+      box.innerHTML = `<div class="sb-karten">${karten}</div>${unten}<p class="tf-unter">Heute gegen Vortagesschluss, getrennt von „seit Eröffnung“; Strich = Lage in der Tagesspanne. ETFs, Yahoo, etwa 15 Min. verzögert, Stand ${tafelZeit(d.stand)} Uhr. Beschreibt nur, nennt keine Ursachen.</p>`;
+    },
+  },
+  aktivitaet: {
+    titel: 'Ungewöhnliche Aktivität', ziel: '#tafel', min: [4, 4], std: [4, 7],
+    async zeige(box, w, h) {
+      const d = await tafelApi('/api/aktivitaet');
+      if (d.fehler || !d.werte?.length) { box.innerHTML = `<p class="tf-unter">${esc(d.fehler ?? 'Keine Daten.')}</p>`; return; }
+      const n = tafelZeilen(h, 24, 40);
+      box.innerHTML = `<div class="ua-liste">${d.werte.slice(0, n).map((x) => `<button type="button" class="ua-zeile" data-wf-ticker="${esc(x.ticker)}" title="${esc(x.name)}${x.sektor ? ` · ${esc(x.sektor)}` : ''}">
+          <span class="ua-t">${esc(x.ticker)}</span>${balken(x.score / 100, '')}<b>${gz0.format(x.score)}</b><em>${x.rvol ? `${gz1.format(x.rvol)}×` : '–'}</em><em class="${klasse(x.bewegung)}">${twProz(x.bewegung)}</em></button>`).join('')}</div>
+        <p class="tf-unter">Score aus Volumen gegen üblich${d.laufend ? ` (zur Uhrzeit, ${gz0.format(d.anteil_tag * 100)} % des Tages)` : ''} und Bewegung in ATR · ${d.anzahl} Werte aus S&amp;P 500 und Nasdaq 100 · kein Richtungssignal · Klick = alles zum Wert</p>`;
+      box.querySelectorAll('[data-wf-ticker]').forEach((b) => b.addEventListener('click', () => wfOeffnen(b.dataset.wfTicker)));
+    },
+  },
+});
 function tafelLayout() { return tafelDaten.layouts.find((l) => l.name === tafelDaten.aktiv) ?? tafelDaten.layouts[0]; }
 
 // ---- Arbeitsplätze: Layouts mit Bezug (siehe ARBEITSPLAETZE.md) ----
@@ -8628,6 +8668,10 @@ function tfPicker(feld, jetzt, beiWahl) {
 // Vorlagen: fertige Arbeitsplätze, die als neues Layout angelegt und danach frei umgebaut werden können.
 // Widgets, die es (noch) nicht gibt, werden beim Anlegen übergangen.
 const TAFEL_VORLAGEN = {
+  sb: { name: 'Session-Briefing', text: 'Was du verpasst hast: Indizes heute und seit Eröffnung, Lücke, Tagesspanne, Geschichten seit gestern Abend, was noch kommt',
+    kacheln: [['session', 12, 6], ['bewegung', 12, 3], ['sektoren', 4, 4], ['crossasset', 4, 4], ['makro', 4, 4], ['news', 6, 4], ['aktivitaet', 6, 4]] },
+  ua: { name: 'Ungewöhnliche Aktivität', text: 'Wo heute auffällig gehandelt wird: Volumen gegen üblich zur Uhrzeit und Bewegung in ATR, dazu Sektoren und Themen',
+    kacheln: [['aktivitaet', 6, 10], ['sektoren', 6, 4], ['themen', 6, 6], ['news', 12, 4]] },
   e: {
     name: 'Ausblick Einzelwert', text: 'Ein Wert im Blick: Lage, erwartete Bewegung, Kursspanne laut Optionen, Schwankung, Gamma, News, Zahlen, ähnliche Werte', bezug: { art: 'wert', id: 'NVDA', name: 'NVIDIA' },
     kacheln: [['w-kopf', 8, 2], ['w-position', 4, 4], ['w-erwartet', 4, 4], ['w-spanne', 4, 4], ['w-chart', 4, 3], ['w-vola', 4, 3], ['gamma', 4, 2], ['w-optionen', 4, 3],
@@ -8647,7 +8691,7 @@ Object.assign(TAFEL_VORLAGEN, {
   dr: { name: 'Depot Struktur & Risiko', text: 'Wie ist mein Depot gebaut und was kann schiefgehen: Risiko, Verteilung, Gleichlauf, Stresstest, Faktoren, Zins/Öl/Dollar',
     kacheln: [['d-risiko', 4, 3], ['verteilung', 4, 3], ['d-korrelation', 4, 3], ['d-stresstest', 4, 4], ['d-sensitiv', 4, 4], ['d-faktoren', 4, 4], ['benchmark', 4, 3], ['montecarlo', 4, 2], ['absicherung', 4, 2], ['d-unruhig', 4, 3]] },
   mh: { name: 'Markt heute', text: 'Was passiert gerade: Markttreiber, Indizes, Sektoren, Themen, Cross-Asset, Regime, Termine, News',
-    kacheln: [['bewegung', 12, 3], ['maerkte', 4, 4], ['sektoren', 4, 4], ['themen', 4, 4], ['crossasset', 4, 4], ['regime', 4, 2], ['vix', 4, 2], ['news', 4, 4], ['makro', 4, 3], ['gamma', 4, 2]] },
+    kacheln: [['session', 12, 5], ['bewegung', 12, 3], ['aktivitaet', 4, 7], ['maerkte', 4, 4], ['sektoren', 4, 4], ['themen', 4, 4], ['crossasset', 4, 4], ['regime', 4, 2], ['vix', 4, 2], ['news', 4, 4], ['makro', 4, 3], ['gamma', 4, 2]] },
   mz: { name: 'Makro & Zinsen', text: 'Konjunktur, Inflation, Notenbanken und was eingepreist ist, dazu die Wirkung auf dein Depot',
     kacheln: [['makrolage', 4, 2], ['fed', 4, 3], ['ezbpfad', 4, 2], ['zinskurve', 4, 2], ['makro', 4, 3], ['events', 4, 2], ['crossasset', 4, 4], ['makrotage', 4, 3], ['d-sensitiv', 4, 4], ['reden', 4, 3]] },
   es: { name: 'Earnings-Saison', text: 'Wer meldet, was ist eingepreist, wie reagiert der Markt, hält die Bewegung an',
@@ -8883,6 +8927,7 @@ function zeichneTafel() {
   el('tf-wie-computer').hidden = true;
   // Reihenfolge im Dokument = von oben links nach unten rechts
   raster.classList.toggle('dicht', tafelDicht);
+  raster.style.gridAutoRows = ''; // grobes Raster, bis tfEinpassen das feine setzt
   raster.replaceChildren(...[...tfAnzeigeListe(lay)].sort(nachLage).map(kachelKnoten));
   tafelKnoten().forEach((n) => kachelFuellen(n).then(() => { n.fertig = true; tfEinpassenBald(lay); }));
   tafelVorratZeichnen();
@@ -8895,32 +8940,30 @@ function tfEinpassenBald(lay) {
   tfEinpassUhr = setTimeout(() => tfEinpassen(lay), 250);
 }
 
-// Automatische Höhe (nur in der Anzeige, gespeichert bleibt die Anordnung): Widgets, deren Inhalt
-// deutlich kürzer ist als ihr Platz, werden so hoch wie nötig angezeigt; die anderen rutschen nach oben.
-// Listen und Charts rechnen ihre Zeilen aus der Höhe und füllen den Platz ohnehin.
+// Automatische Höhe (nur in der Anzeige, gespeichert bleibt die Anordnung): In der Anzeige rechnet das Raster
+// in Dritteln einer Zeile. Jedes geladene Widget wird so hoch wie sein Inhalt (höchstens so hoch wie gespeichert),
+// die anderen rutschen nach oben. Die Widgets selbst rechnen weiter mit ihrer gespeicherten Größe (n.kachel).
+const TF_FEIN = 3;
 function tfEinpassen(lay) {
   if (tafelBearbeiten || tfHandy() || tafelLayout() !== lay || el('seite-tafel').hidden) return;
-  const knoten = tafelKnoten();
-  let geaendert = false;
-  for (const n of knoten) {
+  const raster = el('tafel');
+  const zeile = (TAFEL_ZEILE - (TF_FEIN - 1) * TAFEL_ABSTAND) / TF_FEIN; // drei feine Zeilen + zwei Abstände = eine grobe
+  raster.style.gridAutoRows = `${zeile}px`;
+  const teile = tafelKnoten().map((n) => {
+    const k = n.kachel;
+    let h = k.h * TF_FEIN;
     const inhalt = n.querySelector('.tf-inhalt');
-    if (!n.fertig || !inhalt || !inhalt.children.length) continue;
-    const oben = inhalt.getBoundingClientRect().top;
-    const unten = Math.max(...[...inhalt.children].map((c) => c.getBoundingClientRect().bottom));
-    const kopf = n.getBoundingClientRect().height - inhalt.getBoundingClientRect().height;
-    const noetig = kopf + (unten - oben) + 6;
-    const h = Math.max(mindest(n.kachel)[1], Math.ceil((noetig + TAFEL_ABSTAND) / (TAFEL_ZEILE + TAFEL_ABSTAND)));
-    if (h < n.kachel.h) {
-      if (lay.kacheln.includes(n.kachel)) n.kachel = { ...n.kachel };
-      n.kachel.h = h;
-      geaendert = true;
+    if (n.fertig && inhalt?.children.length) {
+      const oben = inhalt.getBoundingClientRect().top;
+      const unten = Math.max(...[...inhalt.children].map((c) => c.getBoundingClientRect().bottom));
+      const kopf = n.getBoundingClientRect().height - inhalt.getBoundingClientRect().height;
+      const noetig = kopf + (unten - oben) + 4;
+      h = Math.min(h, Math.max(2, Math.ceil((noetig + TAFEL_ABSTAND) / (zeile + TAFEL_ABSTAND))));
     }
-  }
-  if (!geaendert) return;
-  // Alle Widgets als Kopie (sonst würde das Nachrücken die gespeicherte Lage ändern), dann nach oben schieben
-  for (const n of knoten) if (lay.kacheln.includes(n.kachel)) n.kachel = { ...n.kachel };
-  tafelOrdnen(knoten.map((n) => n.kachel));
-  knoten.forEach((n) => { setzeKachelGroesse(n); n.gefuellt = `${n.kachel.w}x${n.kachel.h}`; });
+    return { n, x: k.x, w: k.w, y: k.y * TF_FEIN, h };
+  });
+  tafelOrdnen(teile);
+  teile.forEach((t) => { t.n.style.gridRow = `${t.y + 1} / span ${t.h}`; });
 }
 function tfDichtSetzen(an) {
   tafelDicht = an;
@@ -9209,7 +9252,8 @@ el('tf-loeschen').addEventListener('click', () => {
 setInterval(() => {
   if (el('seite-tafel').hidden || tafelBearbeiten || document.hidden) return;
   tafelPfade.forEach((p) => delete antworten[p]);
-  tafelKnoten().forEach(kachelFuellen);
+  const lay = tafelLayout();
+  tafelKnoten().forEach((n) => kachelFuellen(n).then(() => tfEinpassenBald(lay)));
 }, 60_000);
 
 // ---- Navigation: Der Teil hinter dem # in der Adresse wählt die Seite ----

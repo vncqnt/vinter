@@ -1110,6 +1110,20 @@ def richtung_mitglieder_route(id: str):
         return {"fehler": f"Die Kurse sind gerade nicht abrufbar ({type(f).__name__})."}
 
 
+@app.get("/api/session")
+def session_route():
+    """Session-Briefing: Indizes heute und seit Eröffnung, Lücke, Lage in der Tagesspanne (app/markt/session.py)."""
+    from .markt.session import sitzung
+    return sitzung()
+
+
+@app.get("/api/aktivitaet")
+def aktivitaet_route():
+    """Ungewöhnliche Aktivität in S&P 500 und Nasdaq 100 (app/markt/aktivitaet.py)."""
+    from .markt.aktivitaet import rangliste
+    return rangliste()
+
+
 @app.get("/api/erwartet")
 def erwartet_route(ticker: str, aktie: str | None = None):
     """Vom Optionsmarkt erwartete Bewegung bis morgen, in 30 Tagen und um die nächsten Zahlen (app/markt/erwartet.py)."""
