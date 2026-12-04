@@ -60,6 +60,15 @@ class Layout(unittest.TestCase):
         self.assertNotIn("bezug", aus[2])
         self.assertNotIn("vorlage", aus[2])
 
+    def test_zweite_gruppe(self):
+        roh = {"aktiv": "V", "layouts": [{"name": "V", "bezug": {"art": "wert", "id": "NVDA"}, "bezug_b": {"art": "wert", "id": "AMD", "name": "AMD"},
+                                          "kacheln": [{"art": "w-kopf", "w": 6, "h": 2}, {"art": "w-kopf", "w": 6, "h": 2, "gruppe": "b"}, {"art": "gamma", "gruppe": "x"}],
+                                          "handy": [{"art": "w-kopf", "h": 2}, {"art": "w-kopf", "h": 2, "gruppe": "b"}, {"art": "w-kopf", "h": 3}]}]}
+        lay = tafel._pruefen(roh)["layouts"][0]
+        self.assertEqual(lay["bezug_b"]["id"], "AMD")
+        self.assertEqual([k.get("gruppe") for k in lay["kacheln"]], [None, "b", None])
+        self.assertEqual(len(lay["handy"]), 2)   # doppeltes A fällt weg, A und B bleiben
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -39,7 +39,7 @@ def trendfolger() -> dict:
     roh = sum(signale) / len(signale)
     jahres_vola = vol * math.sqrt(252)
     expo = (roh * (0.15 / jahres_vola).clip(upper=1.5)).dropna()
-    expo = expo[expo.index >= expo.index[-1] - pd.Timedelta(days=3 * 365)]
+    expo = expo[expo.index >= expo.index[-1] - pd.Timedelta(days=10 * 365)]  # 10 Jahre: Terminal wählt den Zeitraum
     letzter = float(p.iloc[-1])
     kipp = []
     for (tage, name), s in zip(LOOKBACKS, signale):
@@ -57,7 +57,7 @@ def vola_fonds() -> dict:
     rv20 = r.rolling(20).std() * math.sqrt(252)
     rv60 = r.rolling(60).std() * math.sqrt(252)
     expo = (ZIEL_VOLA / pd.concat([rv20, rv60], axis=1).max(axis=1)).clip(upper=1.5).dropna()
-    expo = expo[expo.index >= expo.index[-1] - pd.Timedelta(days=3 * 365)]
+    expo = expo[expo.index >= expo.index[-1] - pd.Timedelta(days=10 * 365)]  # 10 Jahre: Terminal wählt den Zeitraum
     chart = als_chart({"expo": expo * 100, "spy": p.reindex(expo.index)}, runden=2)
     return {**chart, "aktuell": round(float(expo.iloc[-1]) * 100), "vor_monat": round(float(expo.iloc[-22]) * 100),
             "vola20": round(float(rv20.iloc[-1]) * 100, 1), "vola60": round(float(rv60.iloc[-1]) * 100, 1)}

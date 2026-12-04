@@ -1457,7 +1457,10 @@ function lavaFarbe(prozent, f) {
   return f.neutral.map((n, k) => n + (ziel[k] - n) * staerke);
 }
 
+// Im Terminal eingebettet (Adresse mit vollbild=1, beim Laden gemerkt, weil die Adresse danach bereinigt wird)
+const VINTER_EINGEBETTET = document.documentElement.classList.contains('tv-nur');
 function zeichneLava(jetzt) {
+  if (VINTER_EINGEBETTET) return; // im Terminal unsichtbar: nichts rechnen
   // Stil "Vinter": dieselben Blasen, aber als Punktraster wie eine LED-Tafel (siehe zeichnePunkte).
   if (document.documentElement.dataset.stil === 'vinter') { zeichnePunkte(jetzt); return; }
   if (!lava.bild || !lava.blasen.length) return;
@@ -4223,7 +4226,7 @@ const tipAttr = (...zeilen) => `data-tip="${esc(zeilen.filter(Boolean).join('\n'
 const schwebe = el('schwebe');
 function zeigeSchwebe(e) {
   const ziel = e.target.closest?.('[data-tip]');
-  if (!ziel) { schwebe.hidden = true; return; }
+  if (!ziel) { if (!schwebe.hidden) schwebe.hidden = true; return; }
   const [kopf, ...rest] = ziel.dataset.tip.split('\n');
   schwebe.innerHTML = `<b>${esc(kopf)}</b>${rest.map((z) => `<span>${esc(z)}</span>`).join('')}`;
   schwebe.hidden = false;
@@ -8537,8 +8540,8 @@ function tafelLayout() { return tafelDaten.layouts.find((l) => l.name === tafelD
 // aufgelösten Bezug von /api/bezug als viertes Argument und folgen ihm. Widgets ohne Bezug bleiben, wie sie sind.
 // bezug: ['wert', 'richtung'] = womit das Widget umgehen kann; nurBezug: nur in Layouts mit Bezug im Vorrat.
 const tfBezugCache = {}, tfBezugFertig = {};
-function tfBezugBereit() {
-  const b = tafelLayout()?.bezug;
+function tfBezugBereit(gruppe) {
+  const b = gruppe === 'b' ? tafelLayout()?.bezug_b : tafelLayout()?.bezug;
   if (!b) return Promise.resolve(null);
   if (!tfBezugCache[b.id]) {
     tfBezugCache[b.id] = api(`/api/bezug?id=${encodeURIComponent(b.id)}`).catch(() => ({ fehler: 'Der Bezug konnte nicht geladen werden.' }))
@@ -8554,8 +8557,9 @@ function tfSichtbar(k, ctx) {
 }
 function tfAnzeigeListe(lay) {
   const ctx = lay.bezug ? tfBezugFertig[lay.bezug.id] : null;
-  if (tafelBearbeiten || !ctx) return lay.kacheln;
-  const sichtbar = lay.kacheln.filter((k) => tfSichtbar(k, ctx));
+  const ctxB = lay.bezug_b ? tfBezugFertig[lay.bezug_b.id] : null;
+  if (tafelBearbeiten || (!ctx && !ctxB)) return lay.kacheln;
+  const sichtbar = lay.kacheln.filter((k) => tfSichtbar(k, k.gruppe === 'b' ? ctxB : ctx));
   if (sichtbar.length === lay.kacheln.length) return lay.kacheln;
   const kopie = sichtbar.map((k) => ({ ...k }));
   tafelGlaetten(kopie);
@@ -8572,9 +8576,9 @@ function tfBezugPasst(art, ctx) {
   return k.bezug.includes(ctx.art);
 }
 // Antippen öffnet die volle Ansicht; mit Bezug vorher den Wert dort einstellen (z. B. Chartanalyse)
-async function tfOeffnen(art) {
-  const k = KACHELN[art];
-  const ctx = k.bezug ? await tfBezugBereit() : null;
+async function tfOeffnen(kachel) {
+  const k = KACHELN[kachel.art];
+  const ctx = k.bezug ? await tfBezugBereit(kachel.gruppe) : null;
   if (ctx && !ctx.fehler && k.vorOeffnen) k.vorOeffnen(ctx);
   location.hash = (ctx && !ctx.fehler && k.zielMit?.(ctx)) || k.ziel;
 }
@@ -8585,12 +8589,15 @@ function tfBezugZeichnen() {
   const lay = tafelLayout();
   leiste.hidden = !lay?.bezug;
   if (!lay?.bezug) { leiste.innerHTML = ''; return; }
-  leiste.innerHTML = `<div class="fu-picker" id="tf-picker"></div><p class="tf-bezug-info sekundaer" id="tf-bezug-info"></p>`;
+  leiste.innerHTML = `<div class="tf-bezug-gruppe">${lay.bezug_b ? '<span class="tf-gruppe">A</span>' : ''}<div class="fu-picker" id="tf-picker"></div></div>${lay.bezug_b ? '<div class="tf-bezug-gruppe"><span class="tf-gruppe b">B</span><div class="fu-picker" id="tf-picker-b"></div></div>' : ''}<p class="tf-bezug-info sekundaer" id="tf-bezug-info"></p>`;
   tfPicker(el('tf-picker'), lay.bezug, (wahl) => {
     lay.bezug = { art: wahl.art, id: wahl.id, name: wahl.name };
     tafelSpeichern();
     zeichneTafel();
   });
+  if (lay.bezug_b) {
+    tfPicker(el('tf-picker-b'), lay.bezug_b, (wahl) => { lay.bezug_b = { art: wahl.art, id: wahl.id, name: wahl.name }; tafelSpeichern(); zeichneTafel(); }, 'b');
+  }
   tfBezugBereit().then((ctx) => {
     const info = el('tf-bezug-info');
     if (!info || tafelLayout()?.bezug?.id !== lay.bezug.id) return;
@@ -8615,9 +8622,10 @@ function tfBezugZeichnen() {
 
 // Auswahlfeld für Wert oder Marktrichtung: Liste mit Positionen, Marktrichtungen und der Yahoo-Suche ab zwei Buchstaben.
 let tfRichtungen = null;
-function tfPicker(feld, jetzt, beiWahl) {
-  feld.innerHTML = `<div class="fu-p-feld"><input id="tf-p-input" class="pv-select" value="${esc(jetzt?.name ?? '')}" placeholder="Wert oder Marktrichtung suchen" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="tf-p-liste" aria-label="Wert oder Marktrichtung wählen"><span class="fu-p-pfeil" aria-hidden="true">▾</span><ul id="tf-p-liste" class="fu-p-liste" role="listbox" hidden></ul></div>`;
-  const inp = el('tf-p-input'), liste = el('tf-p-liste');
+function tfPicker(feld, jetzt, beiWahl, zusatz = '') {
+  const pid = `tf-p${zusatz}`;
+  feld.innerHTML = `<div class="fu-p-feld"><input id="${pid}-input" class="pv-select" value="${esc(jetzt?.name ?? '')}" placeholder="Wert oder Marktrichtung suchen" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="${pid}-liste" aria-label="Wert oder Marktrichtung wählen${zusatz ? ' (Gruppe B)' : ''}"><span class="fu-p-pfeil" aria-hidden="true">▾</span><ul id="${pid}-liste" class="fu-p-liste" role="listbox" hidden></ul></div>`;
+  const inp = el(`${pid}-input`), liste = el(`${pid}-liste`);
   let treffer = [], uhr = null, markiert = -1, aktuell = [], depot = [];
   api('/api/portfolio').then((d) => { depot = (d.positionen ?? []).filter((p) => p.ticker).map((p) => ({ art: 'wert', id: p.ticker, name: p.name ?? p.ticker, gruppe: 'Deine Positionen', zusatz: p.ticker })); }).catch(() => {});
   if (!tfRichtungen) api('/api/bezug/richtungen').then((d) => { tfRichtungen = (d.richtungen ?? []).map((r) => ({ ...r, art: 'richtung' })); }).catch(() => {});
@@ -8635,10 +8643,10 @@ function tfPicker(feld, jetzt, beiWahl) {
     liste.innerHTML = aktuell.length ? aktuell.map((o, i) => {
       const kopf = o.gruppe !== gruppe ? `<li class="fu-p-kopf" role="presentation">${esc(o.gruppe)}</li>` : '';
       gruppe = o.gruppe;
-      return `${kopf}<li role="option" id="tf-p-o${i}" data-i="${i}" class="${i === markiert ? 'an' : ''}" aria-selected="${i === markiert}"><span>${esc(o.name)}</span>${o.zusatz ? `<small>${esc(o.zusatz)}</small>` : ''}</li>`;
+      return `${kopf}<li role="option" id="${pid}-o${i}" data-i="${i}" class="${i === markiert ? 'an' : ''}" aria-selected="${i === markiert}"><span>${esc(o.name)}</span>${o.zusatz ? `<small>${esc(o.zusatz)}</small>` : ''}</li>`;
     }).join('') : `<li class="fu-p-leer">${inp.value.trim().length >= 2 ? 'Suche läuft …' : 'Name oder Ticker eingeben'}</li>`;
     liste.hidden = false; inp.setAttribute('aria-expanded', 'true');
-    if (markiert >= 0) { inp.setAttribute('aria-activedescendant', `tf-p-o${markiert}`); el(`tf-p-o${markiert}`)?.scrollIntoView({ block: 'nearest' }); }
+    if (markiert >= 0) { inp.setAttribute('aria-activedescendant', `${pid}-o${markiert}`); el(`${pid}-o${markiert}`)?.scrollIntoView({ block: 'nearest' }); }
   };
   const zu = () => { liste.hidden = true; inp.setAttribute('aria-expanded', 'false'); };
   const waehle = (o) => { zu(); if (o) { inp.value = o.name; beiWahl(o); } };
@@ -8669,7 +8677,7 @@ function tfPicker(feld, jetzt, beiWahl) {
 // Widgets, die es (noch) nicht gibt, werden beim Anlegen übergangen.
 const TAFEL_VORLAGEN = {
   sb: { name: 'Session-Briefing', text: 'Was du verpasst hast: Indizes heute und seit Eröffnung, Lücke, Tagesspanne, Geschichten seit gestern Abend, was noch kommt',
-    kacheln: [['session', 12, 6], ['bewegung', 12, 3], ['sektoren', 4, 4], ['crossasset', 4, 4], ['makro', 4, 4], ['news', 6, 4], ['aktivitaet', 6, 4]] },
+    kacheln: [['session', 12, 6], ['bewegung', 12, 3], ['sektoren', 4, 4], ['crossasset', 4, 4], ['makro', 4, 4], ['news', 12, 4]] },
   ua: { name: 'Ungewöhnliche Aktivität', text: 'Wo heute auffällig gehandelt wird: Volumen gegen üblich zur Uhrzeit und Bewegung in ATR, dazu Sektoren und Themen',
     kacheln: [['aktivitaet', 6, 10], ['sektoren', 6, 4], ['themen', 6, 6], ['news', 12, 4]] },
   e: {
@@ -8691,7 +8699,7 @@ Object.assign(TAFEL_VORLAGEN, {
   dr: { name: 'Depot Struktur & Risiko', text: 'Wie ist mein Depot gebaut und was kann schiefgehen: Risiko, Verteilung, Gleichlauf, Stresstest, Faktoren, Zins/Öl/Dollar',
     kacheln: [['d-risiko', 4, 3], ['verteilung', 4, 3], ['d-korrelation', 4, 3], ['d-stresstest', 4, 4], ['d-sensitiv', 4, 4], ['d-faktoren', 4, 4], ['benchmark', 4, 3], ['montecarlo', 4, 2], ['absicherung', 4, 2], ['d-unruhig', 4, 3]] },
   mh: { name: 'Markt heute', text: 'Was passiert gerade: Markttreiber, Indizes, Sektoren, Themen, Cross-Asset, Regime, Termine, News',
-    kacheln: [['session', 12, 5], ['bewegung', 12, 3], ['aktivitaet', 4, 7], ['maerkte', 4, 4], ['sektoren', 4, 4], ['themen', 4, 4], ['crossasset', 4, 4], ['regime', 4, 2], ['vix', 4, 2], ['news', 4, 4], ['makro', 4, 3], ['gamma', 4, 2]] },
+    kacheln: [['session', 12, 5], ['bewegung', 12, 3], ['maerkte', 4, 4], ['sektoren', 4, 4], ['themen', 4, 4], ['crossasset', 4, 4], ['regime', 4, 2], ['vix', 4, 2], ['news', 4, 4], ['makro', 4, 3], ['gamma', 4, 2]] },
   mz: { name: 'Makro & Zinsen', text: 'Konjunktur, Inflation, Notenbanken und was eingepreist ist, dazu die Wirkung auf dein Depot',
     kacheln: [['makrolage', 4, 2], ['fed', 4, 3], ['ezbpfad', 4, 2], ['zinskurve', 4, 2], ['makro', 4, 3], ['events', 4, 2], ['crossasset', 4, 4], ['makrotage', 4, 3], ['d-sensitiv', 4, 4], ['reden', 4, 3]] },
   es: { name: 'Earnings-Saison', text: 'Wer meldet, was ist eingepreist, wie reagiert der Markt, hält die Bewegung an',
@@ -8699,7 +8707,7 @@ Object.assign(TAFEL_VORLAGEN, {
   sm: { name: 'Smart Money & Positionierung', text: 'Faktorrotation, Bewertung, Positionierung, Insider, Dark Index, Regime',
     kacheln: [['regime', 4, 2], ['gg-position', 4, 3], ['gg-dix', 4, 2], ['gg-stil', 4, 4], ['gg-kgv', 4, 3], ['insider', 4, 2], ['gg-insider', 4, 3]] },
   vo: { name: 'Volatilität & Optionen', text: 'Wie nervös ist der Markt: VIX und Laufzeitstruktur, Gamma, Risikoprämie, eingepreiste Termine',
-    kacheln: [['vix', 4, 2], ['vo-struktur', 4, 3], ['gamma', 4, 2], ['regime', 4, 2], ['events', 4, 2], ['vrp', 4, 3], ['d-unruhig', 4, 3]] },
+    kacheln: [['vix', 4, 2], ['morgen', 4, 3], ['vo-struktur', 4, 3], ['gamma', 4, 2], ['regime', 4, 2], ['events', 4, 2], ['vrp', 4, 3], ['d-unruhig', 4, 3]] },
   wh: { name: 'Weltlage & Handel', text: 'Brennpunkte, Engstellen, Handels-Frühindikatoren und Nachrichten',
     kacheln: [['weltlage', 6, 4], ['handel', 6, 4], ['news', 6, 4], ['reden', 6, 3]] },
   tc: { name: 'Thesen-Check', text: 'Für den Sonntag: Exit-Level, Wahrscheinlichkeiten laut Optionen, relative Stärke, News zu deinen Werten',
@@ -8727,8 +8735,17 @@ function tfVorlagenZeigen() {
   if (box.hidden) return;
   box.innerHTML = `<p class="sekundaer">Ein Arbeitsplatz ist ein fertiges Layout zu einer Frage. Danach kannst du es frei umbauen.</p>
     <div class="tf-vorlagen-liste">${Object.entries(TAFEL_VORLAGEN).map(([k, v]) => `<button type="button" class="tf-vorlage" data-vorlage="${k}"><b>${esc(v.name)}</b><small>${esc(v.text)}</small></button>`).join('')}</div>
-    <div class="tf-layout-knoepfe"><button class="knopf" type="button" id="tf-bezug-schalter">${tafelLayout().bezug ? 'Dieses Layout vom Wert lösen' : 'Dieses Layout an einen Wert binden'}</button></div>`;
+    <div class="tf-layout-knoepfe"><button class="knopf" type="button" id="tf-bezug-schalter">${tafelLayout().bezug ? 'Dieses Layout vom Wert lösen' : 'Dieses Layout an einen Wert binden'}</button>${tafelLayout().bezug ? `<button class="knopf" type="button" id="tf-gruppe-b">${tafelLayout().bezug_b ? 'Zweite Gruppe (B) entfernen' : 'Zweite Gruppe (B) für einen Vergleich'}</button>` : ''}</div>
+    <p class="klein">Mit zwei Gruppen folgen die Widgets entweder Wert A oder Wert B, z. B. NVDA links und AMD rechts. Beim Bearbeiten wechselt ein Klick auf A/B im Widget-Kopf die Gruppe; Widgets mit Bezug lassen sich dann ein zweites Mal hinzufügen.</p>`;
   box.querySelectorAll('[data-vorlage]').forEach((b) => b.addEventListener('click', () => { box.hidden = true; tfVorlageAnlegen(b.dataset.vorlage); }));
+  el('tf-gruppe-b')?.addEventListener('click', () => {
+    const lay = tafelLayout();
+    if (lay.bezug_b) { delete lay.bezug_b; lay.kacheln.forEach((k) => delete k.gruppe); if (Array.isArray(lay.handy)) lay.handy.forEach((k) => delete k.gruppe); }
+    else lay.bezug_b = { art: 'wert', id: 'AMD', name: 'AMD' };
+    box.hidden = true;
+    tafelSpeichern();
+    zeichneTafel();
+  });
   el('tf-bezug-schalter').addEventListener('click', () => {
     const lay = tafelLayout();
     if (lay.bezug) delete lay.bezug; else lay.bezug = { art: 'wert', id: 'SPY', name: 'S&P 500 (SPY)' };
@@ -8859,7 +8876,8 @@ async function kachelFuellen(knoten) {
   const art = KACHELN[k.art];
   const inhalt = knoten.querySelector('.tf-inhalt');
   knoten.gefuellt = `${k.w}x${k.h}`;
-  const ctx = art.bezug ? await tfBezugBereit() : null;
+  knoten.classList.remove('tf-als-tabelle');
+  const ctx = art.bezug ? await tfBezugBereit(k.gruppe) : null;
   if (art.bezug) {
     const kopf = knoten.querySelector('.tf-titel');
     if (kopf) { kopf.textContent = tfTitel(k.art, ctx); if (ctx && !ctx.fehler && art.zielMit) kopf.href = art.zielMit(ctx); }
@@ -8869,6 +8887,9 @@ async function kachelFuellen(knoten) {
     }
   }
   try { await art.zeige(inhalt, k.w, k.h, ctx); } catch { inhalt.innerHTML = '<p class="tf-unter">Die Daten sind gerade nicht verfügbar.</p>'; }
+  knoten.dataset.stand = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const stand = knoten.querySelector('.tf-stand');
+  if (stand) { stand.textContent = knoten.dataset.stand; stand.title = `Geladen um ${knoten.dataset.stand} Uhr (wird jede Minute aufgefrischt)`; }
 }
 
 function kachelKnoten(k) {
@@ -8876,7 +8897,9 @@ function kachelKnoten(k) {
   const knoten = document.createElement('article');
   knoten.className = 'tf-kachel';
   knoten.kachel = k;
-  knoten.innerHTML = `<header><a class="tf-titel" href="${art.ziel}">${esc(art.titel)}</a>
+  const zweiGruppen = !!(tafelLayout()?.bezug_b && art.bezug);
+  knoten.innerHTML = `<header>${zweiGruppen ? `<button type="button" class="tf-gruppe ${k.gruppe === 'b' ? 'b' : ''}" title="Gruppe ${k.gruppe === 'b' ? 'B' : 'A'}${tafelBearbeiten ? ' – klicken zum Wechseln' : ''}">${k.gruppe === 'b' ? 'B' : 'A'}</button>` : ''}<a class="tf-titel" href="${art.ziel}">${esc(art.titel)}</a>
+    <time class="tf-stand"></time><button class="tf-mehr" type="button" aria-label="Daten und Export: ${esc(art.titel)}" title="Daten, Export, Stand">⋯</button>
     <button class="tf-weg" type="button" aria-label="${esc(art.titel)} entfernen">×</button></header>
     <div class="tf-inhalt"><p class="tf-unter">Wird geladen …</p></div>
     <span class="tf-rand tf-rand-r" data-richtung="w" aria-hidden="true"></span>
@@ -8901,8 +8924,10 @@ function tafelAnwenden(ausser = null) {
 
 function tafelVorratZeichnen() {
   const da = new Set(tafelLayout().kacheln.map((k) => k.art));
-  el('tf-vorrat').innerHTML = Object.entries(KACHELN).filter(([art]) => !da.has(art) && tfPasst(art))
-    .map(([art, k]) => `<button type="button" class="tf-vorrat-teil" data-art="${art}">${esc(k.titel)}</button>`).join('') || '<span class="sekundaer">Alle Widgets sind schon auf dem Dashboard.</span>';
+  const lay = tafelLayout();
+  const daB = new Set(lay.kacheln.filter((k) => k.gruppe === 'b').map((k) => k.art));
+  el('tf-vorrat').innerHTML = Object.entries(KACHELN).filter(([art, k]) => tfPasst(art) && (!da.has(art) || (lay.bezug_b && k.bezug && !daB.has(art))))
+    .map(([art, k]) => `<button type="button" class="tf-vorrat-teil" data-art="${art}">${esc(k.titel)}${da.has(art) ? ' (B)' : ''}</button>`).join('') || '<span class="sekundaer">Alle Widgets sind schon auf dem Dashboard.</span>';
   el('tf-leer').hidden = tafelLayout().kacheln.length > 0;
 }
 
@@ -8920,6 +8945,7 @@ function zeichneTafel() {
   tfBezugZeichnen();
   // Bezug noch nicht aufgelöst: erst zeichnen, nach dem Laden noch einmal (dann ohne unpassende Widgets)
   if (lay.bezug && !tfBezugFertig[lay.bezug.id] && !tafelBearbeiten) tfBezugBereit().then(() => { if (tafelLayout() === lay && !tafelBearbeiten && !el('seite-tafel').hidden) zeichneTafel(); });
+  if (lay.bezug_b && !tfBezugFertig[lay.bezug_b.id] && !tafelBearbeiten) tfBezugBereit('b').then(() => { if (tafelLayout() === lay && !tafelBearbeiten && !el('seite-tafel').hidden) zeichneTafel(); });
   // Handy: eigene Reihenfolge und Höhe (siehe tfHandyZeichnen)
   if (tfHandy()) { tfHandyZeichnen(); return; }
   raster.classList.remove('handy-bearbeiten');
@@ -9155,7 +9181,7 @@ el('tafel').addEventListener('pointerdown', (e) => {
   if (!tafelBearbeiten || e.button !== 0 || tfHandy()) return; // am Handy: eigene Bedienung (tfHandy…)
   const knoten = e.target.closest('.tf-kachel');
   if (!knoten) return;
-  if (e.target.closest('.tf-weg')) return;
+  if (e.target.closest('.tf-weg, .tf-gruppe')) return;
   e.preventDefault();
   const rand = e.target.closest('[data-richtung]');
   if (rand) { tafelGroesse(knoten, e, rand.dataset.richtung); return; }
@@ -9165,6 +9191,12 @@ el('tafel').addEventListener('pointerdown', (e) => {
 el('tafel').addEventListener('click', (e) => {
   const knoten = e.target.closest('.tf-kachel');
   if (!knoten) return;
+  if (tafelBearbeiten && e.target.closest('.tf-gruppe')) {
+    e.preventDefault();
+    const k = tafelLayout().kacheln.find((x) => x === knoten.kachel);
+    if (k) { if (k.gruppe === 'b') delete k.gruppe; else k.gruppe = 'b'; tafelSpeichern(); zeichneTafel(); }
+    return;
+  }
   if (tafelBearbeiten) {
     e.preventDefault(); // im Bearbeiten-Modus führen Links nirgendwohin
     if (e.target.closest('.tf-weg')) {
@@ -9179,7 +9211,7 @@ el('tafel').addEventListener('click', (e) => {
     return;
   }
   // Antippen öffnet die volle Ansicht (außer man tippt einen Link im Widget an)
-  if (!e.target.closest('a, button, [data-mf], input, select')) tfOeffnen(knoten.kachel.art);
+  if (!e.target.closest('a, button, [data-mf], input, select, .tf-menue, .tf-tabelle-box')) tfOeffnen(knoten.kachel);
 });
 
 // Aus dem Vorrat: antippen legt das Widget an die erste freie Stelle, ziehen legt es dort ab, wo man loslässt.
@@ -9203,7 +9235,8 @@ el('tf-vorrat').addEventListener('pointerdown', (e) => {
   const los = () => {
     aufraeumen();
     const liste = tafelLayout().kacheln;
-    liste.push({ art, w, h, ...tafelPlatz(liste, w, h) });
+    const alsB = !!(tafelLayout().bezug_b && KACHELN[art].bezug && liste.some((k) => k.art === art && k.gruppe !== 'b'));
+    liste.push({ art, w, h, ...tafelPlatz(liste, w, h), ...(alsB ? { gruppe: 'b' } : {}) });
     tafelGlaetten(liste);
     tafelSpeichern();
     zeichneTafel();
@@ -10724,7 +10757,7 @@ function zeichnePositionierung() {
   const cot = d.cot ?? {};
   const maerkte = cot.maerkte ?? [];
   const markt = maerkte.find((m) => m.id === ggWahl.cot) ?? maerkte[0];
-  const t = d.trend, v = d.vola, r = d.rebalancing, s = d.sperre;
+  let t = d.trend, v = d.vola; const r = d.rebalancing, s = d.sperre;
   const o = ggWahl.gamma === 'QQQ' && d.optionen_qqq && !d.optionen_qqq.fehler ? d.optionen_qqq : d.optionen;
   box.innerHTML = [
     ggKarte('gg-cot', 'CFTC Commitments of Traders', [
@@ -10785,6 +10818,9 @@ function zeichnePositionierung() {
     linienChart(el('gg-cot-index'), { daten: markt.daten, hoehe: 200, format: (x) => gz0.format(x), linien: [{ wert: 85 }, { wert: 15 }], serien: [
       { name: hf.name, klasse: 'lc-sp', werte: hf.index_verlauf }, { name: vv.name, klasse: 'lc-depot', werte: vv.index_verlauf }, { name: 'Kurs', klasse: 'lc-grau', rechts: true, werte: markt.kurs }], formatRechts: kursFormat });
   }
+  // Server liefert 10 Jahre (für das Terminal), hier wie bisher die letzten 3 Jahre
+  const drei = (x) => x && !x.fehler ? { ...x, daten: x.daten.slice(-756), werte: Object.fromEntries(Object.entries(x.werte).map(([k, w]) => [k, w.slice(-756)])) } : x;
+  t = drei(t); v = drei(v);
   if (el('gg-trend-chart')) linienChart(el('gg-trend-chart'), { daten: t.daten, flaeche: 'null', format: (x) => `${gz0.format(x)} %`, formatRechts: (x) => gz2.format(x), serien: [{ name: 'Geschätzte Quote', klasse: 'lc-neutral', werte: t.werte.expo }, { name: 'SPY', klasse: 'lc-grau', rechts: true, werte: t.werte.spy }] });
   if (el('gg-vola-chart')) linienChart(el('gg-vola-chart'), { daten: v.daten, format: (x) => `${gz0.format(x)} %`, formatRechts: (x) => gz2.format(x), serien: [{ name: 'Geschätzte Quote', klasse: 'lc-depot', werte: v.werte.expo }, ...(v.werte.spy ? [{ name: 'SPY', klasse: 'lc-grau', rechts: true, werte: v.werte.spy }] : [])] });
   ggFilterKlick(box, 'gg-gamma', (w) => { ggWahl.gamma = w; zeichnePositionierung(); });
@@ -12562,7 +12598,9 @@ function szZeichnen() {
     ${sz.sets.length ? `<div class="es-studien"><span class="sekundaer">Gespeichert</span>${sz.sets.map((s) => `<span class="es-studie"><button type="button" class="knopf klein${s.id === a.id ? ' primaer' : ''}" data-sz-set="${esc(s.id)}">${esc(s.name)}</button><button type="button" class="es-x" data-sz-set-weg="${esc(s.id)}" aria-label="${esc(s.name)} löschen">×</button></span>`).join('')}<button type="button" class="knopf klein" id="sz-neu">Neu</button></div>` : ''}
     <section class="karte es-aufbau">
       <div class="es-zeile"><input type="text" id="sz-name" value="${esc(a.name)}" maxlength="60" aria-label="Name"><label class="es-zahl">Aktie <input type="text" id="sz-ticker" value="${esc(a.ticker)}" maxlength="20" style="width:7rem"></label>
-        <label class="es-zahl">Stichtag <input type="date" id="sz-datum" value="${esc(a.datum)}"></label></div>
+        <label class="es-zahl">Stichtag <input type="date" id="sz-datum" value="${esc(a.datum)}"></label>
+        <button type="button" class="knopf klein" id="sz-implied" title="Größe der Bewegung aus den Optionen (bis morgen oder über die nächsten Zahlen), du gibst nur die Richtung vor">Aus implied move füllen</button></div>
+      ${a.implied ? szRichtungHtml(a) : ''}
       <div class="gg-tabelle-rahmen"><table class="gg-tabelle sz-tabelle"><thead><tr><th>Szenario</th><th>Wahrscheinlichkeit</th><th>Kursbewegung</th><th>Unsicherheit</th><th title="Für dieses Szenario rechnet Vinter aus, welche Wahrscheinlichkeit der Optionsmarkt einpreist">Markt-Vergleich</th><th></th></tr></thead><tbody>${zeilen}</tbody></table></div>
       <div class="es-zeile">${a.szenarien.length < 5 ? '<button type="button" class="knopf klein" id="sz-plus">+ Szenario</button>' : ''}
         <span class="${Math.abs(summe - 100) < 0.5 ? 'plus' : 'minus'}">Summe ${gz0.format(summe)} %${Math.abs(summe - 100) < 0.5 ? '' : ' – muss 100 % ergeben'}</span>
@@ -12591,6 +12629,7 @@ function szBinden() {
   box.querySelectorAll('[data-sz]').forEach((f) => f.addEventListener('input', () => {
     const s = a.szenarien[Number(f.dataset.i)], k = f.dataset.sz;
     s[k] = k === 'name' ? f.value : Number(f.value);
+    if (a.implied && k !== 'name') { delete a.implied; el('sz-richtung')?.remove(); }
     if (k === 'p') { const summe = szSumme(); box.querySelector('.es-zeile span.plus, .es-zeile span.minus').outerHTML = `<span class="${Math.abs(summe - 100) < 0.5 ? 'plus' : 'minus'}">Summe ${gz0.format(summe)} %${Math.abs(summe - 100) < 0.5 ? '' : ' – muss 100 % ergeben'}</span>`; }
     szAendern();
   }));
@@ -12600,6 +12639,9 @@ function szBinden() {
   el('sz-name').addEventListener('input', (e) => { a.name = e.target.value; szAendern(); });
   el('sz-ticker').addEventListener('change', (e) => { a.ticker = e.target.value.trim().toUpperCase(); szAendern(); });
   el('sz-datum').addEventListener('change', (e) => { a.datum = e.target.value; szAendern(); });
+  el('sz-implied').addEventListener('click', szImpliedFuellen);
+  el('sz-p-hoch')?.addEventListener('input', (e) => szRichtungSetzen(Number(e.target.value)));
+  el('sz-implied-weg')?.addEventListener('click', () => { delete a.implied; szZeichnen(); szAendern(); });
   el('sz-speichern').addEventListener('click', async () => {
     const r = await szSenden('/api/szenario/set', 'POST', a);
     if (r.fehler) { alert(r.fehler); return; }
@@ -12624,6 +12666,7 @@ async function szRechnen() {
   if (nr !== sz.laeuft) return;
   el('sz-ergebnis')?.classList.remove('sz-rechnet');
   sz.ergebnis = r;
+  if (sz.aktiv.implied && el('sz-richtung-ev')) el('sz-richtung-ev').innerHTML = szRichtungEv(sz.aktiv);
   szErgebnisZeichnen();
 }
 
@@ -15027,6 +15070,7 @@ async function tvLaden() {
     const [d, ...vergl] = await Promise.all([tvLadeKerzen(ticker, intervall), ...tv.vergleich.map((v) => tvLadeKerzen(v.ticker, intervall).catch(() => null))]);
     if (ticker !== caDaten?.ticker || intervall !== tv.intervall) return;
     tv.daten = d; tv.ticker = ticker; tv.zeiten = d.sek;
+    if (tvEingebettet) window.parent.postMessage({ vinter: 'wert', ticker }, location.origin);
     tv.vergleich.forEach((v, i) => { v.daten = vergl[i]; });
     tvStatus('');
     tvAufbauen(true);
@@ -15178,6 +15222,7 @@ function tvAufbauen(neueDaten = false) {
   if (tv.ueber.trades) marken.push(...tvTradeMarken(d));
   if (marken.length) LWC.createSeriesMarkers(tv.haupt, marken.sort((a, b) => a.i - b.i).map(({ i, ...m }) => m));
   if (vgl) tvVergleichBasis(); else tvPreisLinien();
+  tvMitMalen(tv.haupt);
   ch.subscribeCrosshairMove((q) => { tv.fadenkreuz = q?.logical !== undefined && q?.logical !== null; tvLegende(q); });
   ch.subscribeClick((q) => {
     if (!tv.ankerWahl || q?.logical === undefined || q?.logical === null) return;
@@ -15212,6 +15257,10 @@ function tvLegende(p) {
   if (!feld || !d) return;
   let i = d.zeit.length - 1;
   if (p?.logical !== undefined && p.logical !== null) i = Math.max(0, Math.min(d.zeit.length - 1, Math.round(p.logical)));
+  // Legende nur neu schreiben, wenn sich etwas ändert (meist bleibt die Maus in derselben Kerze)
+  const schluessel = `${caDaten?.ticker}|${i}|${d.c[i]}|${d.c.length}|${tv.intervall}|${tv.vergleich.length}|${tv.anker}|${(tv.legendeSerien ?? []).length}|${p?.seriesData ? 1 : 0}|${Object.values(tv.ueber || {}).join()}`;
+  if (feld.dataset.schluessel === schluessel) return;
+  feld.dataset.schluessel = schluessel;
   const vorher = i > 0 ? d.c[i - 1] : d.o[i];
   const ver = (d.c[i] / vorher - 1) * 100;
   const zeit = tvIntraday() ? new Date((d.t[i]) * 1000).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : ggDatum(d.datum[i]);
@@ -15291,22 +15340,41 @@ function tvBerlinSek(iso) {
     .formatToParts(new Date(iso)).filter((p) => p.type !== 'literal').map((p) => Number(p.value));
   return Date.UTC(teile[0], teile[1] - 1, teile[2], teile[3], teile[4]) / 1000;
 }
-function tvEventsBeiIndex(i) {
+// Zuordnung Kerze → Events, einmal je Datenstand gerechnet (vorher je Kerze und Bild neu: bei 15-Minuten-Kerzen
+// Zehntausende Zeitzonen-Umrechnungen je Bild, der Chart ruckelte beim Zoomen stark)
+function tvEventsKarte() {
   const liste = tvEventsDaten();
-  if (!liste?.length || !tv.daten) return [];
-  const von = tv.daten.sek[i], bis = tv.daten.sek[i + 1] ?? Infinity;
-  if (tv.intervall === '1d') return liste.filter((e) => e.tag0 === tv.daten.zeit[i]);
-  if (!tvIntraday()) return liste.filter((e) => { const s = tvEarningsSek(e.tag0); return s >= von && s < bis; });
-  return liste.filter((e) => { const s = tvBerlinSek(e.zeit); return s >= von && s < bis; });
+  if (!liste?.length || !tv.daten) return null;
+  const d = tv.daten;
+  if (tv.evKarte?.daten === d && tv.evKarte.liste === liste && tv.evKarte.intervall === tv.intervall) return tv.evKarte.karte;
+  const karte = new Map(), n = d.sek.length;
+  const dazu = (i, e) => { if (i < 0 || i >= n) return; if (!karte.has(i)) karte.set(i, []); karte.get(i).push(e); };
+  if (tv.intervall === '1d') {
+    const nachTag = new Map(d.zeit.map((z, i) => [z, i]));
+    for (const e of liste) if (nachTag.has(e.tag0)) dazu(nachTag.get(e.tag0), e);
+  } else {
+    for (const e of liste) {
+      e._sek ??= tvIntraday() ? tvBerlinSek(e.zeit) : null;
+      const s = tvIntraday() ? e._sek : tvEarningsSek(e.tag0);
+      if (s < d.sek[0]) continue;
+      let lo = 0, hi = n - 1; // letzte Kerze mit Beginn <= s
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (d.sek[m] <= s) lo = m; else hi = m - 1; }
+      dazu(lo, e);
+    }
+  }
+  tv.evKarte = { daten: d, liste, intervall: tv.intervall, karte };
+  return karte;
+}
+function tvEventsBeiIndex(i) {
+  return tvEventsKarte()?.get(i) ?? [];
 }
 function tvEventsMalen(t, breite) {
-  const liste = tvEventsDaten();
-  if (!liste?.length || tv.vergleich.length || !tv.daten) return;
+  const karte = tvEventsKarte();
+  if (!karte?.size || tv.vergleich.length || !tv.daten) return;
   const sicht = tv.chart.timeScale().getVisibleLogicalRange();
-  const n = tv.daten.c.length;
-  for (let i = Math.max(0, Math.floor(sicht?.from ?? 0)); i <= Math.min(n - 1, Math.ceil(sicht?.to ?? n - 1)); i++) {
-    const ev = tvEventsBeiIndex(i);
-    if (!ev.length) continue;
+  const n = tv.daten.c.length, von = Math.max(0, Math.floor(sicht?.from ?? 0)), bis = Math.min(n - 1, Math.ceil(sicht?.to ?? n - 1));
+  for (const [i, ev] of karte) {
+    if (i < von || i > bis) continue;
     const x = tvXLogisch(i);
     if (x === null || x < -10 || x > breite + 10) continue;
     const art = ev.some((e) => e.richtung === 'Eskalation') ? 'esk' : ev.some((e) => e.richtung === 'Deeskalation') ? 'deesk' : '';
@@ -15406,11 +15474,26 @@ function tvSignaturZuruecksetzen() { tv.signatur = ''; if (!tv.schleife) tvSchle
 function tvSchleife() {
   tv.schleife = requestAnimationFrame(() => {
     tv.schleife = 0;
-    if (!tv.chart || !el('tv-ebene') || el('seite-chartanalyse').hidden) return;
-    const r = tv.chart.timeScale().getVisibleLogicalRange();
-    const sig = `${r?.from}|${r?.to}|${tvY(caJetzt() ?? tv.daten.c.at(-1))}|${tvY((caJetzt() ?? tv.daten.c.at(-1)) * 1.1)}|${el('tv-chart').clientWidth}|${el('tv-chart').clientHeight}|${tv.zeichnungen.length}|${tv.version}|${tv.auswahl}|${JSON.stringify(tv.entwurf)}|${JSON.stringify(tv.messung)}|${JSON.stringify(tv.bereich)}`;
-    if (sig !== tv.signatur) { tv.signatur = sig; tvMale(); }
+    if (!tvSyncMalen()) return;
     tvSchleife();
+  });
+}
+// Zeichenebene neu malen, wenn sich etwas geändert hat. Läuft zusätzlich im Malvorgang des Charts selbst (tvMitMalen):
+// Nur dort stehen Ausschnitt und Preisskala schon fest, sonst hinken Zonen und Marken beim Zoomen ein Bild hinterher.
+function tvSyncMalen() {
+  if (!tv.chart || !tv.haupt || !tv.daten || !el('tv-ebene') || el('seite-chartanalyse').hidden) return false;
+  const r = tv.chart.timeScale().getVisibleLogicalRange();
+  const sig = `${r?.from}|${r?.to}|${tvY(caJetzt() ?? tv.daten.c.at(-1))}|${tvY((caJetzt() ?? tv.daten.c.at(-1)) * 1.1)}|${el('tv-chart').clientWidth}|${el('tv-chart').clientHeight}|${tv.zeichnungen.length}|${tv.version}|${tv.auswahl}|${JSON.stringify(tv.entwurf)}|${JSON.stringify(tv.messung)}|${JSON.stringify(tv.bereich)}`;
+  if (sig !== tv.signatur) { tv.signatur = sig; tvMale(); }
+  return true;
+}
+// Ein unsichtbarer Baustein im Chart: Lightweight Charts ruft updateAllViews bei jedem Neuzeichnen auf,
+// nachdem Ausschnitt und Skala berechnet sind; die Zeichenebene wird dann im selben Bild aktualisiert.
+function tvMitMalen(serie) {
+  let drin = false;
+  serie.attachPrimitive({
+    updateAllViews() { if (drin) return; drin = true; try { tvSyncMalen(); } catch (e) { console.warn(e); } finally { drin = false; } },
+    paneViews() { return []; },
   });
 }
 function tvMale() {
@@ -15553,6 +15636,7 @@ function tvZielInfo(z) {
 function tvRandMitlauf(e) {
   tv.zeiger = { clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey };
   const zeichnet = tv.entwurf?.a || (tv.messung && !tv.messung.fertig) || (tv.zug && tv.zug.bewegt);
+  if (!zeichnet && !tv.randUhr) return; // nur beim Zeichnen messen: sonst erzwingt jede Mausbewegung ein neues Layout
   const r = el('tv-ebene')?.getBoundingClientRect(); if (!r || !tv.chart) return;
   const rechts = r.left + el('tv-chart').clientWidth - tv.chart.priceScale('right').width();
   const amRand = zeichnet && e.clientX > rechts - 28;
@@ -15895,7 +15979,7 @@ function tvLeiste() {
     </div></details>
     <div class="tv-gruppe" role="group" aria-label="Skala">${[['normal', 'Lin', 'Lineare Skala'], ['log', 'Log', 'Logarithmische Skala: gleiche Prozent = gleicher Abstand'], ['prozent', '%', 'Prozent ab dem ersten sichtbaren Kurs']].map(([w, n, t]) => knopf('skala', w, n, tv.vergleich.length ? w === 'prozent' : tv.skala === w, tv.vergleich.length && w !== 'prozent' ? 'Mit Vergleich immer Prozent' : t)).join('')}</div>
     <div class="tv-gruppe" role="group" aria-label="Zeitraum">${TV_ZEITRAUM.map(([w, n]) => knopf('zeitraum', w, n, false)).join('')}</div>
-    <div class="tv-gruppe tv-rechts">${knopf('magnet', '1', 'Magnet', tv.magnet, 'Fadenkreuz und Zeichnungen rasten an Eröffnung, Hoch, Tief oder Schluss ein (auch mit gedrückter Strg-Taste)')}<button type="button" data-tv-reset title="Ansicht zurücksetzen (Doppelklick auf eine Achse geht auch)">Reset</button><button type="button" data-tv-foto title="Bild des Charts speichern">Bild</button><button type="button" class="tv-vollbild-knopf" data-tv-vollbild title="Vollbild (Esc schließt)">${tv.vollbild ? '×' : '⤢'}</button></div>
+    <div class="tv-gruppe tv-rechts">${knopf('magnet', '1', 'Magnet', tv.magnet, 'Fadenkreuz und Zeichnungen rasten an Eröffnung, Hoch, Tief oder Schluss ein (auch mit gedrückter Strg-Taste)')}<button type="button" data-tv-reset title="Ansicht zurücksetzen (Doppelklick auf eine Achse geht auch)">Reset</button><button type="button" data-tv-foto title="Bild des Charts speichern">Bild</button><button type="button" class="tv-vollbild-knopf" data-tv-vollbild title="Vollbild (Esc schließt)">${(tvEingebettet ? tvTerminalGross : tv.vollbild) ? '×' : '⤢'}</button></div>
   </div>`;
 }
 
@@ -15952,12 +16036,16 @@ function tvEinrichten() {
 // Neu laden mit gleicher Leiste (Intervall, Vergleich)
 function tvNeu() { tv.daten = null; tv.bereich = null; tv.basisFertig = false; tv.basisIndex = null; tvEinrichten(); }
 
+// Im Terminal eingebettet: der Chart füllt immer den Rahmen; ⤢/× vergrößert bzw. verkleinert den Rahmen im Terminal
+let tvEingebettet = false, tvTerminalGross = false;
+function tvTerminalKnopf() { const k = el('tv')?.querySelector('[data-tv-vollbild]'); if (k) k.textContent = tvTerminalGross ? '×' : '⤢'; }
 function tvVollbild(an) {
+  if (!an && tvEingebettet) { tvTerminalGross = !tvTerminalGross; window.parent.postMessage({ vinter: tvTerminalGross ? 'gross-an' : 'gross-aus' }, location.origin); tvTerminalKnopf(); return; }
   tv.vollbild = an;
   const box = el('tv'); if (!box) return;
   box.classList.toggle('tv-vollbild', an);
   document.body.classList.toggle('tv-offen', an);
-  box.querySelector('[data-tv-vollbild]').textContent = an ? '×' : '⤢';
+  box.querySelector('[data-tv-vollbild]').textContent = (tvEingebettet ? tvTerminalGross : an) ? '×' : '⤢';
   const panes = ['rsi', 'macd', 'atr'].filter((k) => tv.ind[k]).length;
   el('tv-chart').style.height = an ? '' : `${(innerWidth < 560 ? 380 : 500) + panes * 130}px`;
   tvSignaturZuruecksetzen();
@@ -15972,7 +16060,7 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'Delete' || e.key === 'Backspace') && tv.auswahl >= 0) { e.preventDefault(); tv.zeichnungen.splice(tv.auswahl, 1); tvZeichnungenSpeichern(); tvWaehle(-1); return; }
   if (e.key === 'Escape' && tv.auswahl >= 0) { tvWaehle(-1); return; }
   if (e.key === 'Escape' && tv.bereich) { tv.bereich = null; tvSignaturZuruecksetzen(); if (tv.werkzeug === 'bereich') tvWerkzeug('cursor'); return; }
-  if (e.key === 'Escape') { if (tv.werkzeug !== 'cursor' || tv.messung) { tv.messung = null; tvWerkzeug('cursor'); } else if (tv.vollbild) tvVollbild(false); return; }
+  if (e.key === 'Escape') { if (tv.werkzeug !== 'cursor' || tv.messung) { tv.messung = null; tvWerkzeug('cursor'); } else if (tv.vollbild && (!tvEingebettet || tvTerminalGross)) tvVollbild(false); return; }
   if (e.key === 'Shift' && !e.repeat && tv.werkzeug === 'cursor' && !tv.zug) { tv.shiftBereich = true; tvWerkzeug('bereich'); return; }
   const kurz = { h: 'hlinie', t: 'trend', r: 'rechteck', m: 'messen', b: 'bereich', z: 'ziel' }[e.key.toLowerCase()];
   if (e.altKey && kurz) { e.preventDefault(); tvWerkzeug(kurz); }
@@ -18400,7 +18488,7 @@ const GRUPPEN = [
   { titel: 'Smart Money', teile: [['stil', 'Faktoren & Bewertung'], ['cashflow', 'Free Cashflow'], ['positionierung', 'Positionierung'], ['fonds', '13F & Insider'], ['signale', 'Marktinterna'], ['nacht', 'Über Nacht'], ['geldfluss', 'Geldfluss'], ['regime', 'Markt-Regime'], ['insider', 'Insider-Cluster']] },
   { titel: 'Kalender', teile: [['kalender', 'Termine'], ['earnings-sheet', 'Cheat Sheet'], ['zahlen', 'Zahlen-Auswertung'], ['earnings-moves', 'Earnings-Moves'], ['events', 'Event-Bewegung'], ['drift', 'Post-Earnings-Drift'], ['makrodaten', 'Makro-Daten']] },
   { titel: 'Risiko', teile: [['risiko', 'Kennzahlen'], ['faktoren', 'Faktoren'], ['positionsgroesse', 'Positionsgröße'], ['absicherung', 'Absicherung'], ['zertifikat', 'Faktor-Zertifikat']] },
-  { titel: 'Volatilität & Gamma', teile: [['vola', 'Volatilität'], ['gamma', 'Gamma-Exposure']] },
+  { titel: 'Volatilität & Gamma', teile: [['vola', 'Volatilität'], ['gamma', 'Gamma-Exposure'], ['morgen', 'Nächster Tag']] },
   { titel: 'Szenarien', teile: [['stresstest', 'Stresstest'], ['makro', 'Zins, Öl, Dollar'], ['makrotage', 'Makro-Tage'], ['eventstudie', 'Event Study'], ['backtest', 'Backtest-Labor'], ['montecarlo', 'Monte-Carlo']] },
   { titel: 'Thesen', teile: [['thesen', 'Thesen'], ['exits', 'Exit-Alarme'], ['dcf', 'Reverse-DCF'], ['chancen', 'Markt-Wahrscheinlichkeit'], ['szenario', 'Szenario-Rechner']] },
   { titel: 'Journal', teile: [['journal', 'Trades & Begründungen'], ['exitanalyse', 'Exit-Analyse']] },
@@ -18476,7 +18564,7 @@ function menueUnterZeigen(seite) {
   });
 }
 
-const SEITEN = ['home', 'tafel', 'uebersicht', 'performance', 'verteilung', 'freibetrag', 'maerkte', 'sektoren', 'themen', 'news', 'kalender', 'risiko', 'benchmark', 'stresstest', 'makro', 'earnings-moves', 'earnings-sheet', 'zahlen', 'rotation', 'prognosen', 'thesen', 'exits', 'watchlist', 'vola', 'gamma', 'volumen', 'faktoren', 'relativ', 'positionsgroesse', 'dcf', 'etf', 'stil', 'cashflow', 'positionierung', 'fonds', 'signale', 'nacht', 'geldfluss', 'chartanalyse', 'einstellungen', 'status', 'bewegung', 'weltkarte', 'handel', 'fundament', 'journal', 'exitanalyse', 'chancen', 'szenario', 'umbau', 'regime', 'events', 'insider', 'drift', 'paare', 'makrotage', 'eventstudie', 'absicherung', 'zertifikat', 'backtest', 'montecarlo', 'analysecharts', 'zinsen', 'makrodaten'];
+const SEITEN = ['home', 'tafel', 'uebersicht', 'performance', 'verteilung', 'freibetrag', 'maerkte', 'sektoren', 'themen', 'news', 'kalender', 'risiko', 'benchmark', 'stresstest', 'makro', 'earnings-moves', 'earnings-sheet', 'zahlen', 'rotation', 'prognosen', 'thesen', 'exits', 'watchlist', 'vola', 'gamma', 'volumen', 'faktoren', 'relativ', 'positionsgroesse', 'dcf', 'etf', 'stil', 'cashflow', 'positionierung', 'fonds', 'signale', 'nacht', 'geldfluss', 'chartanalyse', 'einstellungen', 'status', 'bewegung', 'weltkarte', 'handel', 'fundament', 'journal', 'exitanalyse', 'chancen', 'szenario', 'umbau', 'regime', 'events', 'insider', 'drift', 'paare', 'makrotage', 'eventstudie', 'absicherung', 'zertifikat', 'backtest', 'montecarlo', 'analysecharts', 'zinsen', 'makrodaten', 'vergleich', 'morgen'];
 
 // Unter dem Logo: das Datum.
 function setzeBegruessung() {
@@ -18539,6 +18627,7 @@ function zeigeSeite() {
   if (seite === 'makrotage') mtLaden();
   if (seite === 'eventstudie') esLaden();
   if (seite === 'szenario') szLaden();
+  if (seite === 'vergleich') setTimeout(vgLaden);
   if (seite === 'paare') paLaden();
   if (seite === 'drift') drLaden();
   if (seite === 'insider') icLaden();
@@ -18558,6 +18647,7 @@ function zeigeSeite() {
   if (seite === 'home' || seite === 'performance') requestAnimationFrame(zeichneLedTafel); // erst sichtbar, dann messen
   if (seite === 'vola') ladeVola();
   if (seite === 'gamma') gxLaden();
+  if (seite === 'morgen') setTimeout(mgLaden); // mg steht am Dateiende, beim ersten Aufruf noch nicht angelegt
   if (seite === 'positionsgroesse') pgListe();
   if (seite === 'etf') { zeichneEtf(); ladeEtf(); }
   if (seite === 'dcf') { zeichneDcf(); ladeDcf(); }
@@ -18822,7 +18912,7 @@ const TF_HANDY_BREITE = 4;
 
 function tfHandyListe(lay) {
   if (Array.isArray(lay.handy)) return lay.handy.filter((k) => KACHELN[k.art]);
-  return [...lay.kacheln].sort(nachLage).map((k) => ({ art: k.art, h: Math.max(mindest({ art: k.art, w: TF_HANDY_BREITE, h: 1 })[1], Math.min(5, k.h)) }));
+  return [...lay.kacheln].sort(nachLage).map((k) => ({ art: k.art, h: Math.max(mindest({ art: k.art, w: TF_HANDY_BREITE, h: 1 })[1], Math.min(5, k.h)), ...(k.gruppe ? { gruppe: k.gruppe } : {}) }));
 }
 // Vor der ersten Änderung am Handy die abgeleitete Liste festschreiben
 function tfHandyEigene(lay) {
@@ -18838,7 +18928,7 @@ function tfHandyZeichnen() {
   const zeigen = tafelBearbeiten || !ctx ? liste : liste.filter((k) => tfSichtbar(k, ctx));
   raster.classList.toggle('handy-bearbeiten', tafelBearbeiten);
   raster.replaceChildren(...zeigen.map((k, i) => {
-    const n = kachelKnoten({ art: k.art, x: 0, y: i, w: TF_HANDY_BREITE, h: k.h });
+    const n = kachelKnoten({ art: k.art, x: 0, y: i, w: TF_HANDY_BREITE, h: k.h, ...(k.gruppe ? { gruppe: k.gruppe } : {}) });
     n.dataset.handy = String(i);
     if (tafelBearbeiten) {
       const titel = KACHELN[k.art].titel;
@@ -18977,7 +19067,7 @@ function wfDialog() {
   let d = el('wf-dialog');
   if (d) return d;
   document.body.insertAdjacentHTML('beforeend', `<dialog id="wf-dialog" class="wf-dialog" aria-labelledby="wf-titel">
-    <div class="wf-kopf"><h2 id="wf-titel"></h2><div class="wf-knoepfe"><button class="knopf" type="button" data-wf="chart">Chartanalyse</button><button class="knopf" type="button" data-wf="arbeitsplatz">Als Arbeitsplatz</button><button class="knopf" type="button" data-wf="zu" aria-label="Schließen">×</button></div></div>
+    <div class="wf-kopf"><h2 id="wf-titel"></h2><div class="wf-knoepfe"><button class="knopf" type="button" data-wf="chart">Chartanalyse</button><button class="knopf" type="button" data-wf="vergleich">Vergleichen</button><button class="knopf" type="button" data-wf="arbeitsplatz">Als Arbeitsplatz</button><button class="knopf" type="button" data-wf="zu" aria-label="Schließen">×</button></div></div>
     <div class="wf-raster" id="wf-raster"></div></dialog>`);
   d = el('wf-dialog');
   d.addEventListener('click', (e) => {
@@ -18985,6 +19075,7 @@ function wfDialog() {
     if (k === 'zu' || e.target === d) d.close();
     if (k === 'chart') { caWahl.ticker = d.dataset.ticker; d.close(); location.hash = '#chartanalyse'; }
     if (k === 'arbeitsplatz') { d.close(); wfAlsArbeitsplatz(d.dataset.ticker, d.dataset.name); }
+    if (k === 'vergleich') { d.close(); vgOeffnen(d.dataset.ticker, null); }
   });
   return d;
 }
@@ -19025,16 +19116,18 @@ function wfAlsArbeitsplatz(ticker, name) {
 const BF_SEITEN = [['DASH', 'tafel', 'Dashboard'], ['POS', 'uebersicht', 'Positionen'], ['GV', 'performance', 'Gewinn & Verlust'], ['VERT', 'verteilung', 'Verteilung'],
   ['MKT', 'maerkte', 'Märkte'], ['MT', 'bewegung', 'Markttreiber'], ['SEK', 'sektoren', 'Sektoren'], ['TH', 'themen', 'Themen'], ['ROT', 'rotation', 'Sektorrotation'],
   ['NEWS', 'news', 'News'], ['KAL', 'kalender', 'Kalender'], ['EM', 'earnings-moves', 'Earnings-Moves'], ['CS', 'earnings-sheet', 'Cheat Sheet'], ['MAKRO', 'makrodaten', 'Makro-Daten'],
-  ['PROG', 'prognosen', 'Prognosen'], ['RISK', 'risiko', 'Risiko'], ['VOLA', 'vola', 'Volatilität'], ['GAMMA', 'gamma', 'Gamma-Exposure'], ['STRESS', 'stresstest', 'Stresstest'],
+  ['PROG', 'prognosen', 'Prognosen'], ['RISK', 'risiko', 'Risiko'], ['VOLA', 'vola', 'Volatilität'], ['GAMMA', 'gamma', 'Gamma-Exposure'], ['MORGEN', 'morgen', 'Nächster Handelstag'], ['NT', 'morgen', 'Nächster Handelstag'], ['STRESS', 'stresstest', 'Stresstest'],
   ['THESEN', 'thesen', 'Thesen'], ['WL', 'watchlist', 'Watchlist'], ['JOUR', 'journal', 'Journal'], ['SM', 'stil', 'Smart Money'], ['REG', 'regime', 'Markt-Regime'],
-  ['WK', 'weltkarte', 'Weltkarte'], ['HANDEL', 'handel', 'Handel'], ['FUND', 'fundament', 'Fundamental'], ['ES', 'eventstudie', 'Event Study'], ['SZ', 'szenario', 'Szenario-Rechner'],
+  ['WK', 'weltkarte', 'Weltkarte'], ['HANDEL', 'handel', 'Handel'], ['FUND', 'fundament', 'Fundamental'], ['ES', 'eventstudie', 'Event Study'], ['SZ', 'szenario', 'Szenario-Rechner'], ['VG', 'vergleich', 'Vergleich'],
   ['ZINS', 'zinsen', 'Zinsen & Assets'], ['MC', 'montecarlo', 'Monte-Carlo'], ['STATUS', 'status', 'Status']];
 const BF_WERT = { '': ['Alles zu diesem Wert', (t) => wfOeffnen(t)], W: ['Alles zu diesem Wert', (t) => wfOeffnen(t)],
   CH: ['Chartanalyse', (t) => { caWahl.ticker = t; location.hash = '#chartanalyse'; }],
   FA: ['Fundamental', (t) => { fu.ticker = t; fu.teil = 'aktie'; try { fuMerken(); } catch {} location.hash = '#fundament'; }],
   GX: ['Gamma-Exposure', (t) => { gxWahl.ticker = t; try { localStorage.setItem('gxTicker', t); } catch {} location.hash = '#gamma'; }],
   VOL: ['Volatilität', (t) => { gxWahl.ticker = t; try { localStorage.setItem('gxTicker', t); } catch {} location.hash = '#vola'; }],
-  CF: ['Chart-Fenster', (t) => mfOeffnen(t, t)] };
+  CF: ['Chart-Fenster', (t) => mfOeffnen(t, t)],
+  VG: ['Vergleich (als A)', (t) => vgOeffnen(t, null)],
+  MO: ['Nächster Handelstag', (t) => mgOeffnen(t)] };
 function bfVorschlaege(text) {
   const roh = text.trim();
   if (!roh) return [...BF_SEITEN.slice(0, 8).map(([k, z, n]) => ({ text: n, kuerzel: k, tun: () => { location.hash = `#${z}`; } })),
@@ -19086,3 +19179,495 @@ document.addEventListener('keydown', (e) => {
 
 el('bf-knopf')?.addEventListener('click', bfOeffnen);
 el('mf-alles')?.addEventListener('click', () => { el('mf-dialog').close(); wfOeffnen(mf.ticker); });
+
+// ---- Daten, Stand und Export an jedem Widget (To-do K3) ----
+// Menü „⋯“ im Widget-Kopf: Daten als Tabelle, CSV herunterladen, Grafik als Bild (SVG), volle Ansicht.
+// Die Daten kommen aus dem, was das Widget anzeigt (Tabellen und Listenzeilen), damit es für alle Widgets gleich geht.
+const TF_ZEILEN = '.tf-liste > div, .tw-news > div, .tw-divergent > div, .tw-rang > div, .ua-zeile, .tw-erwartet > div, .tw-spanne > div, .tw-stress > div, .sb-karte, .wf-zeile';
+function tfDaten(inhalt) {
+  const tab = inhalt.querySelector('table');
+  if (tab) return [...tab.rows].map((r) => [...r.cells].map((c) => c.textContent.trim().replace(/\s+/g, ' ')));
+  const zeilen = [...inhalt.querySelectorAll(TF_ZEILEN)];
+  if (zeilen.length) return zeilen.map((z) => [...z.children].map((c) => c.textContent.trim().replace(/\s+/g, ' ')).filter(Boolean));
+  return [...inhalt.querySelectorAll('p')].map((p) => [p.textContent.trim().replace(/\s+/g, ' ')]).filter((r) => r[0]);
+}
+function tfDatei(name, inhalt, typ) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([inhalt], { type: typ }));
+  a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const tfDateiname = (titel, endung) => `${titel.replace(/[^\wäöüÄÖÜß-]+/g, '_').replace(/_+$/, '')}_${heuteIso()}.${endung}`;
+function tfSvgExport(svg) {
+  const kopie = svg.cloneNode(true);
+  const quelle = [svg, ...svg.querySelectorAll('*')], ziel = [kopie, ...kopie.querySelectorAll('*')];
+  quelle.forEach((q, i) => {
+    const s = getComputedStyle(q);
+    for (const p of ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'opacity', 'font-size', 'font-family', 'text-anchor']) ziel[i].style.setProperty(p, s.getPropertyValue(p));
+  });
+  kopie.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  const b = svg.getBoundingClientRect();
+  if (!kopie.getAttribute('width')) { kopie.setAttribute('width', Math.round(b.width)); kopie.setAttribute('height', Math.round(b.height)); }
+  kopie.style.background = getComputedStyle(document.body).backgroundColor;
+  return new XMLSerializer().serializeToString(kopie);
+}
+function tfMenue(knoten, knopf) {
+  document.querySelector('.tf-menue')?.remove();
+  const inhalt = knoten.querySelector('.tf-inhalt');
+  const titel = knoten.querySelector('.tf-titel')?.textContent || 'Widget';
+  const svg = inhalt.querySelector('svg:not(.mf-mini)') ?? inhalt.querySelector('svg');
+  const tabelle = knoten.classList.contains('tf-als-tabelle');
+  document.body.insertAdjacentHTML('beforeend', `<div class="tf-menue" role="menu">
+    <button type="button" role="menuitem" data-m="tabelle">${tabelle ? 'Zurück zur Grafik' : 'Daten als Tabelle'}</button>
+    <button type="button" role="menuitem" data-m="csv">CSV herunterladen</button>
+    ${svg ? '<button type="button" role="menuitem" data-m="bild">Grafik als Bild (SVG)</button>' : ''}
+    <button type="button" role="menuitem" data-m="voll">Volle Ansicht öffnen</button>
+    <p>Stand ${esc(knoten.dataset.stand ?? '–')} · Quelle steht unten im Widget bzw. in der vollen Ansicht</p></div>`);
+  const menue = document.querySelector('.tf-menue');
+  const r = knopf.getBoundingClientRect();   // fest am Bildschirm, damit das Widget es nicht abschneidet
+  menue.style.top = `${Math.min(r.bottom + 4, innerHeight - menue.offsetHeight - 8)}px`;
+  menue.style.left = `${Math.max(8, r.right - menue.offsetWidth)}px`;
+  menue.addEventListener('click', (e) => {
+    const m = e.target.closest('[data-m]')?.dataset.m;
+    if (!m) return;
+    menue.remove();
+    if (m === 'csv') {
+      const daten = tfDaten(inhalt);
+      tfDatei(tfDateiname(titel, 'csv'), '﻿' + daten.map((r) => r.map((z) => `"${z.replace(/"/g, '""')}"`).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+    } else if (m === 'bild' && svg) {
+      tfDatei(tfDateiname(titel, 'svg'), tfSvgExport(svg), 'image/svg+xml');
+    } else if (m === 'voll') {
+      tfOeffnen(knoten.kachel);
+    } else if (m === 'tabelle') {
+      if (tabelle) { knoten.classList.remove('tf-als-tabelle'); kachelFuellen(knoten); return; }
+      const daten = tfDaten(inhalt);
+      knoten.classList.add('tf-als-tabelle');
+      inhalt.innerHTML = daten.length ? `<div class="tf-tabelle-box"><table class="tw-tabelle"><tbody>${daten.map((r) => `<tr>${r.map((z) => `<td>${esc(z)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="tf-unter">Dieses Widget zeigt keine Tabellendaten.</p>';
+    }
+  });
+  setTimeout(() => document.addEventListener('pointerdown', function weg(e) { if (!menue.contains(e.target)) { menue.remove(); document.removeEventListener('pointerdown', weg); } }), 0);
+}
+el('tafel').addEventListener('click', (e) => {
+  const knopf = e.target.closest('.tf-mehr');
+  if (!knopf || tafelBearbeiten) return;
+  e.stopPropagation();
+  tfMenue(knopf.closest('.tf-kachel'), knopf);
+}, true);
+
+// ---- Vergleich (eigene Seite #vergleich): zwei Werte nebeneinander, links A, rechts B ----
+// Oben beide Kurse in Prozent ab demselben Tag mit Kennzahlen, darunter Zeile für Zeile dieselben Widgets
+// für A und B (Kurs & Lage, Erwartete Bewegung, Chart, Zahlen …), damit man direkt quer lesen kann.
+const vg = { a: { id: 'NVDA', name: 'NVIDIA' }, b: { id: 'AMD', name: 'AMD' }, zeit: 126 };
+try { Object.assign(vg, JSON.parse(localStorage.getItem('vgWahl') || '{}')); } catch {}
+const VG_ZEITEN = [[21, '1 M.'], [63, '3 M.'], [126, '6 M.'], [252, '1 J.'], [756, '3 J.']];
+const VG_TEILE = [['w-kopf', 2], ['w-erwartet', 4], ['w-spanne', 4], ['w-chart', 3], ['w-zahlen', 4], ['w-relativ', 3], ['w-fund', 3], ['w-vola', 3], ['gamma', 2],
+  ['w-optionen', 3], ['w-rsi', 3], ['w-volumen', 3], ['w-insider', 3], ['w-position', 4], ['w-news', 5]];
+const vgMerken = () => { try { localStorage.setItem('vgWahl', JSON.stringify(vg)); } catch {} };
+let vgFokusB = false;
+function vgOeffnen(a, b) {
+  vgFokusB = !b;   // aus dem Chart-Fenster: B gleich auswählen
+  if (a) vg.a = { id: a, name: a };
+  if (b) vg.b = { id: b, name: b };
+  vgMerken();
+  if (location.hash === '#vergleich') vgLaden(); else location.hash = '#vergleich';
+}
+async function vgLaden() {
+  const box = el('vergleich-inhalt');
+  box.innerHTML = `<div class="vg-kopf"><div class="tf-bezug-gruppe"><span class="tf-gruppe">A</span><div class="fu-picker" id="vg-picker-a"></div></div>
+      <button type="button" class="knopf" id="vg-tauschen" title="A und B tauschen">⇄</button>
+      <div class="tf-bezug-gruppe"><span class="tf-gruppe b">B</span><div class="fu-picker" id="vg-picker-b"></div></div></div>
+    <section class="karte vg-chart-karte"><div class="tw-steuer" id="vg-zeit">${VG_ZEITEN.map(([t, n]) => `<button type="button" class="tw-knopf" data-vg-zeit="${t}" aria-pressed="${t === vg.zeit}">${n}</button>`).join('')}</div><div id="vg-chart"><p class="sekundaer">Wird geladen …</p></div></section>
+    <div class="vg-raster" id="vg-raster"></div>`;
+  tfPicker(el('vg-picker-a'), vg.a, (w) => { vg.a = { id: w.id, name: w.name }; vgMerken(); vgLaden(); }, 'va');
+  tfPicker(el('vg-picker-b'), vg.b, (w) => { vg.b = { id: w.id, name: w.name }; vgMerken(); vgLaden(); }, 'vb');
+  el('vg-tauschen').addEventListener('click', () => { [vg.a, vg.b] = [vg.b, vg.a]; vgMerken(); vgLaden(); });
+  let ctxA = {}, ctxB = {};
+  if (vgFokusB) { vgFokusB = false; setTimeout(() => el('tf-pvb-input')?.focus(), 50); }
+  box.querySelectorAll('[data-vg-zeit]').forEach((k) => k.addEventListener('click', () => { vg.zeit = +k.dataset.vgZeit; vgMerken(); box.querySelectorAll('[data-vg-zeit]').forEach((x) => x.setAttribute('aria-pressed', String(x === k))); vgChart(ctxA, ctxB); }));
+  [ctxA, ctxB] = await Promise.all([vg.a, vg.b].map((x) => api(`/api/bezug?id=${encodeURIComponent(x.id)}`).catch(() => ({ fehler: 'Nicht gefunden.' }))));
+  if (el('vg-raster') === null) return;
+  vgChart(ctxA, ctxB);
+  const zeilen = VG_TEILE.filter(([art]) => KACHELN[art]).filter(([art]) => [ctxA, ctxB].some((c) => !c.fehler && (!KACHELN[art].passt || KACHELN[art].passt(c)) && KACHELN[art].bezug?.includes(c.art)));
+  el('vg-raster').innerHTML = zeilen.map(([art, h]) => [['a', ctxA], ['b', ctxB]].map(([s, c]) => {
+    const passt = !c.fehler && (!KACHELN[art].passt || KACHELN[art].passt(c)) && KACHELN[art].bezug?.includes(c.art);
+    return `<article class="tf-kachel vg-teil" data-art="${art}" data-seite="${s}" data-h="${h}"><header><span class="tf-gruppe ${s === 'b' ? 'b' : ''}">${s.toUpperCase()}</span><span class="tf-titel">${esc(c.fehler ? KACHELN[art].titel : tfTitel(art, c))}</span></header>
+      <div class="tf-inhalt">${passt ? '<p class="tf-unter">Wird geladen …</p>' : `<p class="tf-unter">${c.fehler ? esc(c.fehler) : 'Passt nicht zu diesem Wert.'}</p>`}</div></article>`;
+  }).join('')).join('');
+  el('vg-raster').querySelectorAll('.vg-teil').forEach(async (n) => {
+    const c = n.dataset.seite === 'a' ? ctxA : ctxB, art = n.dataset.art;
+    if (c.fehler || (KACHELN[art].passt && !KACHELN[art].passt(c)) || !KACHELN[art].bezug?.includes(c.art)) return;
+    try { await KACHELN[art].zeige(n.querySelector('.tf-inhalt'), 6, +n.dataset.h, c); } catch { n.querySelector('.tf-inhalt').innerHTML = '<p class="tf-unter">Die Daten sind gerade nicht verfügbar.</p>'; }
+  });
+}
+// Beide Kurse in Prozent ab demselben Tag, dazu Rendite, Schwankung, Korrelation und Beta (B gegen A)
+async function vgChart(ctxA, ctxB) {
+  const box = el('vg-chart');
+  if (!box) return;
+  if (!ctxA.ticker || !ctxB.ticker) { box.innerHTML = '<p class="sekundaer">Für den Kursvergleich brauchen beide Seiten einen eigenen Kurs (Themen-Körbe haben keinen).</p>'; return; }
+  const [ka, kb] = await Promise.all([ctxA, ctxB].map((c) => api(`/api/chart/kerzen?ticker=${encodeURIComponent(c.ticker)}&intervall=1d`).catch(() => ({}))));
+  if (!ka.c?.length || !kb.c?.length) { box.innerHTML = '<p class="sekundaer">Keine Kurse bei Yahoo.</p>'; return; }
+  const mb = new Map(kb.t.map((t, i) => [t, kb.c[i]]));
+  const tage = [], a = [], b = [];
+  ka.t.forEach((t, i) => { if (mb.has(t)) { tage.push(t); a.push(ka.c[i]); b.push(mb.get(t)); } });
+  const n = Math.min(tage.length - 1, vg.zeit);
+  const d = tage.slice(-n - 1), pa = a.slice(-n - 1), pb = b.slice(-n - 1);
+  const na = pa.map((v) => (v / pa[0]) * 100), nb = pb.map((v) => (v / pb[0]) * 100);
+  const ra = pa.slice(1).map((v, i) => v / pa[i] - 1), rb = pb.slice(1).map((v, i) => v / pb[i] - 1);
+  const mittel = (x) => x.reduce((s, v) => s + v, 0) / x.length;
+  const sd = (x) => { const m = mittel(x); return Math.sqrt(x.reduce((s, v) => s + (v - m) ** 2, 0) / (x.length - 1)); };
+  const kov = mittel(ra.map((v, i) => (v - mittel(ra)) * (rb[i] - mittel(rb)))) * ra.length / (ra.length - 1);
+  const korr = kov / (sd(ra) * sd(rb)), beta = kov / sd(ra) ** 2;
+  const breite = Math.max(300, box.clientWidth);
+  box.innerHTML = `${twLinienBild(breite, 240, d, [{ name: ctxA.ticker, werte: na, klasse: 'basis', rang: 2 }, { name: ctxB.ticker, werte: nb, klasse: 'eigen', rang: 1 }],
+      { etiketten: true, nullwert: 100, format: (v) => `${v >= 100 ? '+' : ''}${gz0.format(v - 100)}`, ende: (r) => twProz(r.werte.at(-1) - 100, gz0), achse: [[0, datumKurz(d[0])], [d.length - 1, datumKurz(d.at(-1))]] })}
+    <table class="tw-tabelle vg-kennzahlen"><thead><tr><th></th><th>${esc(ctxA.ticker)}</th><th>${esc(ctxB.ticker)}</th></tr></thead><tbody>
+      <tr><td>Veränderung</td><td class="${klasse(na.at(-1) - 100)}">${twProz(na.at(-1) - 100)}</td><td class="${klasse(nb.at(-1) - 100)}">${twProz(nb.at(-1) - 100)}</td></tr>
+      <tr><td>Schwankung pro Jahr</td><td>${gz0.format(sd(ra) * Math.sqrt(252) * 100)} %</td><td>${gz0.format(sd(rb) * Math.sqrt(252) * 100)} %</td></tr>
+      <tr><td>Größter Rückgang</td><td>${twProz(vgRueckgang(pa))}</td><td>${twProz(vgRueckgang(pb))}</td></tr>
+      <tr><td>Gleichlauf (Korrelation)</td><td colspan="2">${gz2.format(korr)} · Beta ${esc(ctxB.ticker)} gegen ${esc(ctxA.ticker)}: ${gz2.format(beta)}</td></tr></tbody></table>
+    <p class="tf-unter">Schlusskurse in Handelswährung (Yahoo), gemeinsame Handelstage, Start = 0 %</p>`;
+}
+const vgRueckgang = (p) => { let hoch = p[0], tief = 0; for (const v of p) { hoch = Math.max(hoch, v); tief = Math.min(tief, (v / hoch - 1) * 100); } return tief; };
+el('mf-vergleich')?.addEventListener('click', () => { el('mf-dialog').close(); vgOeffnen(mf.ticker, null); });
+
+
+// ---- Implied Move mit Richtung (To-do K17) ----
+// Größe aus den Optionen (Straddle bis morgen bzw. über die nächsten Zahlen), Richtung gibt der Nutzer als P(steigt) vor.
+// Daneben: Schiefe des Optionsmarkts (risikoneutral) und Trefferquote früherer Termine mit Binomialtest.
+async function szImpliedFuellen() {
+  const a = sz.aktiv, knopf = el('sz-implied');
+  const ticker = (el('sz-ticker')?.value || a.ticker || '').trim().toUpperCase();
+  if (!ticker) return;
+  knopf.disabled = true; knopf.textContent = 'Optionen werden gelesen …';
+  const r = await fetch(`/api/szenario/implied?ticker=${encodeURIComponent(ticker)}`).then((x) => x.json()).catch(() => ({ fehler: 'Server nicht erreichbar.' }));
+  knopf.disabled = false; knopf.textContent = 'Aus implied move füllen';
+  if (r.fehler) { alert(r.fehler); return; }
+  const anlass = r.art === 'zahlen' ? `Zahlen ${datumKurz(r.anlass.datum)}` : 'morgen';
+  Object.assign(a, { ticker: r.ticker, datum: r.stichtag, gross: 1, name: `${r.ticker}: Richtung ${anlass}`, szenarien: r.szenarien, implied: r });
+  szZeichnen(); szAendern();
+}
+function szRichtungSetzen(p) {
+  const a = sz.aktiv;
+  a.szenarien[0].p = p; a.szenarien[1].p = 100 - p;
+  el('szenario-inhalt').querySelectorAll('[data-sz="p"]').forEach((f) => { f.value = a.szenarien[Number(f.dataset.i)].p; });
+  const ev = el('sz-richtung-ev');
+  if (ev) ev.innerHTML = szRichtungEv(a);
+  szAendern();
+}
+function szRichtungEv(a) {
+  const m = a.implied.move, p = a.szenarien[0].p / 100, ev = (2 * p - 1) * m;
+  const pos = sz.ergebnis?.position_eur;
+  return `Erwartungswert ≈ (2 × ${gz0.format(p * 100)} % − 1) × ${gz1.format(m)} % = <b class="${klasse(ev)}">${twProz(ev, gz2)}</b>${pos ? ` · für deine Position ${ggVz(ev / 100 * pos, gz0)} €` : ''}`;
+}
+function szRichtungHtml(a) {
+  const r = a.implied, mk = r.markt ?? {}, fr = r.frueher;
+  const anlass = r.art === 'zahlen'
+    ? `über die Zahlen am ${datumKurz(r.anlass.datum)}${r.anlass.hist_mittel != null ? ` (früher im Schnitt ±${gz1.format(r.anlass.hist_mittel)} %, n = ${r.anlass.hist_n})` : ''}`
+    : `bis morgen${r.anlass.hist ? ` (normaler Tag im Schnitt ±${gz2.format(r.anlass.hist.mittel)} %)` : ''}${r.anlass.zahlen_am ? `; Zahlen erst am ${datumKurz(r.anlass.zahlen_am)}, Optionen dafür ab 14 Tagen vorher` : ''}`;
+  const markt = mk.fehler ? `<span class="sekundaer">${esc(mk.fehler)}</span>`
+    : `P(steigt) ${gz0.format(mk.p_hoch)} % · über +${gz1.format(r.move)} %: ${gz0.format(mk.p_ueber_move)} % · unter −${gz1.format(r.move)} %: ${gz0.format(mk.p_unter_move)} %
+       <span class="sekundaer">${mk.verhaeltnis == null ? '' : mk.verhaeltnis > 1.15 ? '– Absicherung nach unten ist teurer als Spekulation nach oben (üblich, keine Prognose)' : mk.verhaeltnis < 0.87 ? '– der Markt zahlt eher für Anstiege' : '– kaum Schiefe'}; Verfall ${datumKurz(mk.verfall)}, risikoneutral</span>`;
+  const frueher = !fr ? '<span class="sekundaer">keine früheren Daten</span>'
+    : `${fr.hoch} von ${fr.n} gestiegen (${gz0.format(fr.anteil)} %), p ${fr.p_wert < 0.01 ? '< 0,01' : `= ${gz2.format(fr.p_wert)}`} <span class="${fr.auffaellig ? 'plus' : 'sekundaer'}">${fr.auffaellig ? '– auffällig' : fr.n < 8 ? '– zu wenige Fälle' : '– nicht auffällig, wie Münzwurf'}</span>
+       <span class="sekundaer">Ø hoch ${twProz(fr.schnitt_hoch)}, Ø runter ${twProz(fr.schnitt_runter)}; ${esc(r.frueher_quelle)}</span>`;
+  return `<div class="sz-richtung" id="sz-richtung">
+    <p><b>Größe aus den Optionen:</b> ±${gz2.format(r.move)} % ${anlass}${r.aus_letzten ? ' · <span class="sekundaer">aus letzten Kursen, Geld/Brief fehlten</span>' : ''}${r.veraltet ? ' · <span class="minus">Stand veraltet (Yahoo gerade gesperrt)</span>' : ''}</p>
+    <label class="sz-regler">Deine Richtung: P(steigt) <input type="range" id="sz-p-hoch" min="0" max="100" step="1" value="${a.szenarien[0].p}"> <output>${a.szenarien[0].p} %</output></label>
+    <p id="sz-richtung-ev">${szRichtungEv(a)}</p>
+    <dl class="sz-quellen"><dt>Optionsmarkt</dt><dd>${markt}</dd><dt>Frühere Termine</dt><dd>${frueher}</dd></dl>
+    <p class="sekundaer">Die Größe lässt sich aus den Optionen gut messen, für die Richtung gibt es keine verlässliche Gratis-Quelle. Beide Hinweise sind Einordnung, keine Prognose. <button type="button" class="knopf klein" id="sz-implied-weg">Ausblenden</button></p>
+  </div>`;
+}
+document.addEventListener('input', (e) => { if (e.target.id === 'sz-p-hoch') e.target.nextElementSibling.textContent = `${e.target.value} %`; });
+
+
+// ---- Nächster Handelstag (Seite #morgen, Widget „morgen“) ----
+// Erwartete Spanne aus den Optionen (Glockenkurve mit Kursen), Richtungssignal als Zone mit dem, was in dieser Zone
+// früher wirklich geschah (Signal-Leiter), Implied gegen realisiert, Einzelfaktoren und Modellgüte. Alles mit Pop-outs:
+// Klick auf Zonen, Faktoren und ⓘ öffnet Details, Darüberfahren zeigt exakte Werte.
+const mg = { ticker: 'SPY', daten: null };
+try { mg.ticker = localStorage.getItem('mgTicker') || 'SPY'; } catch {}
+const MG_NAMEN = { SPY: 'S&P 500 (SPY)', QQQ: 'Nasdaq 100 (QQQ)', IWM: 'Russell 2000 (IWM)', DIA: 'Dow Jones (DIA)' };
+const mgName = (t) => MG_NAMEN[t] ?? t;
+const mgTag = (iso) => lokal(iso).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
+const mgPp = (v) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${gz1.format(Math.abs(v))} Pp.`;
+function mgOeffnen(t) { mg.ticker = t; try { localStorage.setItem('mgTicker', t); } catch {} if (location.hash === '#morgen') mgLaden(); else location.hash = '#morgen'; }
+const MG_INFO = {
+  spanne: 'Der Preis von Call plus Put am Geld mit dem nächsten Verfall (Straddle) ist ungefähr die Bewegung, die der Optionsmarkt im Schnitt erwartet, egal in welche Richtung. Die Glockenkurve zeigt die daraus folgende Verteilung für morgen: dunkler Bereich = 68 % der Fälle (±1 Standardabweichung), heller = 95 %. Fahr über die Kurve für einen Kurs und die Wahrscheinlichkeit, darüber zu schließen.',
+  signal: 'Das Modell gibt jeden Tag eine Wahrscheinlichkeit für „steigt“. Weil ein einzelner Tag fast Münzwurf ist, liegen diese Werte immer nahe 50 %. Aussagekräftig ist deshalb nicht die Zahl selbst, sondern ihr Rang: Alle früheren Vorhersagen (nur aus Jahren, die das Modell vorher nicht kannte) sind nach Rang in fünf Zonen geteilt. Die Balken zeigen, wie oft der Markt in jeder Zone danach wirklich gestiegen ist, die gestrichelte Linie die normale Quote. Klick auf eine Zone für Details.',
+  band: 'Je Tag: grauer Balken = von den Optionen am Vortag eingepreiste Spanne (±1 Standardabweichung), Punkt = tatsächliche Tagesbewegung. Bei fairer Bewertung bleiben etwa 68 % der Tage im Band. Mehr Tage im Band heißt: Optionen waren teurer als die echte Bewegung.',
+  faktoren: 'Sechs bekannte Effekte, jeweils: Wie oft ist der Wert am Folgetag gestiegen, wenn der Effekt so stand wie heute? p-Wert = Binomialtest gegen die normale Quote; „signifikant“ ab p < 0,05 und mindestens 50 Fällen. Klick auf eine Zeile zeigt alle Stufen des Effekts.',
+  guete: 'Walk-Forward: Für jedes Jahr ab 2005 lernt das Modell nur aus den Jahren davor und sagt dann jeden Tag dieses Jahres voraus. So entstehen ehrliche Vorhersagen, die das Modell vorher nicht gesehen hat. Verglichen wird mit der einfachsten Regel „steigt immer“. Brier-Skill über 0 heißt, die Wahrscheinlichkeiten waren genauer als die normale Quote.',
+};
+// Pop-out: ein schwebendes Feld an der Maus bzw. am angeklickten Element
+function mgPop(html, ziel, fest = true) {
+  let p = el('mg-pop');
+  if (!p) { p = document.createElement('div'); p.id = 'mg-pop'; p.className = 'mg-pop'; p.setAttribute('role', 'dialog'); document.body.append(p); }
+  p.innerHTML = html; p.hidden = false; p.classList.toggle('fest', fest);
+  const r = ziel.getBoundingClientRect ? ziel.getBoundingClientRect() : { left: ziel.x, right: ziel.x, top: ziel.y, bottom: ziel.y };
+  const b = p.offsetWidth, h = p.offsetHeight;
+  p.style.left = `${Math.max(8, Math.min(innerWidth - b - 8, r.left))}px`;
+  p.style.top = `${r.bottom + h + 12 < innerHeight ? r.bottom + 8 : Math.max(8, r.top - h - 8)}px`;
+}
+const mgPopZu = () => { const p = el('mg-pop'); if (p) p.hidden = true; };
+document.addEventListener('pointerdown', (e) => { const p = el('mg-pop'); if (p && !p.hidden && p.classList.contains('fest') && !p.contains(e.target) && !e.target.closest('[data-mg-pop]')) mgPopZu(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') mgPopZu(); });
+const mgInfo = (k) => `<button type="button" class="mg-i" data-mg-pop="info:${k}" aria-label="Erklärung">i</button>`;
+
+// Urteil aus der Zone: was in der Zone von heute früher wirklich geschah
+function mgUrteil(d) {
+  const m = d.modell, zonen = m?.test?.kalibrierung;
+  if (!m || m.fehler || !zonen?.length) return { name: 'Kein Signal', satz: m?.fehler ?? 'Keine Richtung berechnet.', klasse: '', z: null };
+  const z = zonen[m.zone], diff = z.eingetreten - z.basis, belastbar = z.p_wert < 0.05;
+  const name = z.name === 'neutral' ? 'Neutral' : `${z.name[0].toUpperCase()}${z.name.slice(1)} als normal`;
+  const klasse = !belastbar ? '' : diff > 0 ? 'plus' : 'minus';
+  const satz = `In dieser Zone ist ${esc(d.ticker)} früher an ${gz1.format(z.eingetreten)} % der Tage gestiegen, normal sind ${gz1.format(z.basis)} % (${mgPp(diff)}, Ø Folgetag ${twProz(z.schnitt, gz2)}). ${belastbar ? 'Der Unterschied ist statistisch belastbar.' : 'Der Unterschied kann Zufall sein.'}`;
+  return { name, satz, klasse, z, diff, belastbar };
+}
+
+// Glockenkurve der Kurse für morgen
+function mgGlocke(d, breite = 460, hoehe = 130) {
+  const g = d.groesse;
+  if (!g?.sigma) return '';
+  const s = g.sigma, k = d.kurs, x0 = -3.2 * s, x1 = 3.2 * s, px = (v) => 6 + ((v - x0) / (x1 - x0)) * (breite - 12);
+  const f = (v) => Math.exp(-0.5 * (v / s) ** 2), py = (y) => hoehe - 22 - y * (hoehe - 34);
+  const pfad = (lo, hi) => { let p = `M${px(lo)},${py(0)}`; for (let v = lo; v <= hi + 1e-9; v += (x1 - x0) / 120) p += `L${px(v)},${py(f(v))}`; return `${p}L${px(hi)},${py(0)}Z`; };
+  const marken = [-2, -1, 0, 1, 2].map((n) => `<line class="mg-g-strich" x1="${px(n * s)}" x2="${px(n * s)}" y1="${py(0)}" y2="${py(0) + 4}"/><text class="mg-achs" x="${px(n * s)}" y="${hoehe - 4}" text-anchor="middle">${n === 0 ? gz2.format(k) : gz0.format(k * (1 + n * s / 100))}</text>`).join('');
+  return `<svg class="mg-glocke" viewBox="0 0 ${breite} ${hoehe}" role="img" aria-label="Verteilung der Kurse für morgen" data-sigma="${s}" data-kurs="${k}" data-x0="${x0}" data-x1="${x1}">
+    <path class="mg-g-95" d="${pfad(-2 * s, 2 * s)}"/><path class="mg-g-68" d="${pfad(-s, s)}"/>
+    <path class="mg-g-linie" d="${pfad(x0, x1).replace(/Z$/, '')}" fill="none"/>
+    <line class="mg-g-kurs" x1="${px(0)}" x2="${px(0)}" y1="${py(1) - 4}" y2="${py(0)}"/>
+    <text class="mg-g-txt" x="${px(0)}" y="${py(0.55)}" text-anchor="middle">68 %</text><text class="mg-g-txt" x="${px(1.55 * s)}" y="${py(0.12)}" text-anchor="middle">95 %</text>
+    ${marken}<line class="mg-g-maus" x1="0" x2="0" y1="${py(1)}" y2="${py(0)}" hidden/></svg>`;
+}
+function mgGlockeMaus(e) {
+  const svg = e.currentTarget, b = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal;
+  const x = ((e.clientX - b.left) / b.width) * vb.width, x0 = +svg.dataset.x0, x1 = +svg.dataset.x1, s = +svg.dataset.sigma, k = +svg.dataset.kurs;
+  const v = x0 + ((x - 6) / (vb.width - 12)) * (x1 - x0);
+  const linie = svg.querySelector('.mg-g-maus'); linie.hidden = false; linie.setAttribute('x1', x); linie.setAttribute('x2', x);
+  const ueber = (1 - 0.5 * (1 + mgErf(v / s / Math.SQRT2))) * 100;
+  mgPop(`<b>${gz2.format(k * (1 + v / 100))}</b> (${twProz(v, gz2)})<br>Schluss darüber: ${gz0.format(ueber)} % · darunter: ${gz0.format(100 - ueber)} %`, { x: e.clientX + 12, y: e.clientY + 8 }, false);
+}
+function mgErf(x) { const t = 1 / (1 + 0.3275911 * Math.abs(x)), y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return x >= 0 ? y : -y; }
+
+// Signal-Leiter: fünf Zonen, Balken = früher eingetretene Anstiegs-Quote, Linie = normal, heute hervorgehoben
+function mgLeiter(d, breite = 460, hoehe = 150, klein = false) {
+  const zonen = d.modell?.test?.kalibrierung;
+  if (!zonen?.length) return '';
+  const basis = zonen[0].basis, werte = zonen.map((z) => z.eingetreten);
+  const lo = Math.floor(Math.min(basis, ...werte) - 3), hi = Math.ceil(Math.max(basis, ...werte) + 2);
+  const sp = (breite - 40) / zonen.length, py = (v) => 12 + (1 - (v - lo) / (hi - lo)) * (hoehe - (klein ? 30 : 44));
+  const saeulen = zonen.map((z, i) => {
+    const x = 36 + i * sp, heute = i === d.modell.zone, y = py(z.eingetreten);
+    return `<g class="mg-zone${heute ? ' heute' : ''}" data-mg-pop="zone:${i}" tabindex="0">
+      <rect class="mg-z-flaeche" x="${x + 3}" y="6" width="${sp - 6}" height="${hoehe - (klein ? 18 : 30)}" rx="6"/>
+      <rect class="mg-z-balken ${z.eingetreten > basis ? 'plus' : 'minus'}" x="${x + sp * 0.25}" y="${y}" width="${sp * 0.5}" height="${py(lo) - y}" rx="3"/>
+      <text class="mg-z-wert" x="${x + sp / 2}" y="${y - 5}" text-anchor="middle">${gz1.format(z.eingetreten)}</text>
+      ${klein ? '' : `<text class="mg-z-name" x="${x + sp / 2}" y="${hoehe - 16}" text-anchor="middle">${esc(z.name)}</text>`}
+      <text class="mg-achs" x="${x + sp / 2}" y="${hoehe - (klein ? 4 : 4)}" text-anchor="middle">${heute ? '▲ heute' : `${gz0.format(z.rang[0])}–${gz0.format(z.rang[1])} %`}</text></g>`;
+  }).join('');
+  return `<svg class="mg-leiter" viewBox="0 0 ${breite} ${hoehe}" role="img" aria-label="Signal-Leiter: Anstiegs-Quote je Zone">
+    <text class="mg-achs" x="30" y="${py(hi - 1) + 3}" text-anchor="end">${gz0.format(hi - 1)} %</text><text class="mg-achs" x="30" y="${py(lo + 1) + 3}" text-anchor="end">${gz0.format(lo + 1)} %</text>
+    ${saeulen}<line class="mg-basislinie" x1="36" x2="${breite - 4}" y1="${py(basis)}" y2="${py(basis)}"/></svg>
+    <div class="mg-legende"><span><i class="mg-l-echt"></i>wirklich gestiegen je Zone (Klick für Details)</span><span><i class="mg-l-basis"></i>normal ${gz1.format(basis)} %</span></div>`;
+}
+
+function mgBand(d, breite = 720, hoehe = 180) {
+  const b = d.band;
+  if (!b?.daten?.length) return '';
+  const n = b.daten.length, max = Math.max(...b.sigma.map((s) => s * 2.2), ...b.bewegung.map(Math.abs)) || 1;
+  const y = (v) => hoehe / 2 - (v / max) * (hoehe / 2 - 8), sx = (breite - 56) / n;
+  const balken = b.daten.map((t, i) => {
+    const s = b.sigma[i], r = b.bewegung[i], drin = Math.abs(r) <= s, x = 52 + i * sx;
+    return `<g class="mg-tag" data-mg-pop="tag:${i}"><rect class="mg-tag-flaeche" x="${x}" y="0" width="${sx}" height="${hoehe}"/><rect class="mg-band" x="${x + 1}" y="${y(s)}" width="${Math.max(1, sx - 2)}" height="${y(-s) - y(s)}"/>
+      <circle class="mg-echt ${drin ? '' : 'draussen'} ${klasse(r)}" cx="${x + sx / 2}" cy="${y(r)}" r="${drin ? 2.2 : 3}"/></g>`;
+  }).join('');
+  return `<svg class="mg-band-bild" viewBox="0 0 ${breite} ${hoehe}" preserveAspectRatio="none" role="img" aria-label="Eingepreiste Spanne und echte Bewegung, letzte ${n} Tage">
+    <line class="mg-null" x1="52" x2="${breite}" y1="${y(0)}" y2="${y(0)}"/>
+    <text class="mg-achs" x="46" y="${y(max * 0.8) + 3}" text-anchor="end">+${gz1.format(max * 0.8)}%</text><text class="mg-achs" x="46" y="${y(-max * 0.8) + 3}" text-anchor="end">−${gz1.format(max * 0.8)}%</text>
+    ${balken}</svg>
+    <div class="mg-achse"><span>${datumKurz(b.daten[0])}</span><span>${datumKurz(b.daten.at(-1))}</span></div>`;
+}
+
+// Modellgüte: je Zone vorhergesagt gegen eingetreten, dazu die normale Quote
+function mgGuete(d, breite = 720, hoehe = 170) {
+  const zonen = d.modell.test.kalibrierung, basis = zonen[0].basis;
+  const alle = zonen.flatMap((z) => [z.vorhergesagt, z.eingetreten]).concat(basis);
+  const lo = Math.floor(Math.min(...alle) - 2), hi = Math.ceil(Math.max(...alle) + 2);
+  const sp = (breite - 40) / zonen.length, py = (v) => 10 + (1 - (v - lo) / (hi - lo)) * (hoehe - 40);
+  const g = zonen.map((z, i) => {
+    const x = 36 + i * sp, w = sp * 0.28;
+    return `<g data-mg-pop="zone:${i}" class="mg-zone">
+      <rect class="mg-z-flaeche" x="${x + 3}" y="4" width="${sp - 6}" height="${hoehe - 30}" rx="6"/>
+      <rect class="mg-g-vorher" x="${x + sp / 2 - w - 2}" y="${py(z.vorhergesagt)}" width="${w}" height="${py(lo) - py(z.vorhergesagt)}" rx="2"/>
+      <rect class="mg-z-balken ${z.eingetreten > basis ? 'plus' : 'minus'}" x="${x + sp / 2 + 2}" y="${py(z.eingetreten)}" width="${w}" height="${py(lo) - py(z.eingetreten)}" rx="2"/>
+      <text class="mg-z-wert" x="${x + sp / 2 - w / 2 - 2}" y="${py(z.vorhergesagt) - 4}" text-anchor="middle">${gz0.format(z.vorhergesagt)}</text>
+      <text class="mg-z-wert" x="${x + sp / 2 + w / 2 + 2}" y="${py(z.eingetreten) - 4}" text-anchor="middle">${gz0.format(z.eingetreten)}</text>
+      <text class="mg-z-name" x="${x + sp / 2}" y="${hoehe - 8}" text-anchor="middle">${esc(z.name)}</text></g>`;
+  }).join('');
+  return `<svg class="mg-guete" viewBox="0 0 ${breite} ${hoehe}" role="img" aria-label="Vorhergesagt gegen eingetreten je Zone">${g}
+    <line class="mg-basislinie" x1="36" x2="${breite - 4}" y1="${py(basis)}" y2="${py(basis)}"/></svg>
+    <div class="mg-legende"><span><i class="mg-l-vorher"></i>Modell sagte (Ø)</span><span><i class="mg-l-echt"></i>wirklich gestiegen</span><span><i class="mg-l-basis"></i>normale Quote ${gz1.format(basis)} %</span></div>`;
+}
+
+function mgZonePop(d, i) {
+  const z = d.modell.test.kalibrierung[i];
+  return `<b>Zone „${esc(z.name)}“</b> (Rang ${gz0.format(z.rang[0])}–${gz0.format(z.rang[1])} % aller Vorhersagen)<br>
+    Modell sagte ${gz1.format(z.von)}–${gz1.format(z.bis)} % (Ø ${gz1.format(z.vorhergesagt)} %)<br>
+    Wirklich gestiegen: <b>${gz1.format(z.eingetreten)} %</b> · normal ${gz1.format(z.basis)} % (${mgPp(z.eingetreten - z.basis)})<br>
+    Ø Folgetag ${twProz(z.schnitt, gz2)} · n = ${gz0.format(z.n)} Tage · p ${z.p_wert < 0.001 ? '< 0,001' : `= ${gz2.format(z.p_wert)}`}${z.p_wert < 0.05 ? ' (belastbar)' : ' (Zufall möglich)'}
+    ${i === d.modell.zone ? '<br><span class="plus">Hier liegt heute.</span>' : ''}`;
+}
+function mgFaktorPop(d, i) {
+  const z = d.richtung.zeilen[i], basis = d.richtung.basis;
+  const max = Math.max(basis, ...z.stufen.map((s) => s.quote)) + 2, min = Math.min(basis, ...z.stufen.map((s) => s.quote)) - 3;
+  const w = (v) => `${((v - min) / (max - min)) * 100}%`;
+  return `<b>${esc(z.name)}</b><div class="mg-stufen">${z.stufen.map((s) => `<div class="${s.heute ? 'heute' : ''}"><span>${esc(s.text)}${s.heute ? ' ◀ heute' : ''}</span>
+    <span class="mg-s-bahn"><i class="${s.quote > basis ? 'plus' : 'minus'}" style="width:${w(s.quote)}"></i><b style="left:${w(basis)}"></b></span>
+    <span>${gz1.format(s.quote)} %</span><span class="sekundaer">Ø ${twProz(s.schnitt, gz2)} · n ${gz0.format(s.n)}</span></div>`).join('')}</div>
+    <span class="sekundaer">Strich = normale Quote ${gz1.format(basis)} %</span>`;
+}
+function mgTagPop(d, i) {
+  const b = d.band, r = b.bewegung[i], s = b.sigma[i];
+  return `<b>${mgTag(b.daten[i])}</b><br>eingepreist ±${gz2.format(s)} % (1 Standardabw.)<br>wirklich ${twProz(r, gz2)} · ${Math.abs(r) <= s ? 'innerhalb' : `<b>außerhalb</b> (${gz1.format(Math.abs(r) / s)}-fach)`}`;
+}
+
+async function mgLaden() {
+  const box = el('morgen-inhalt');
+  const knoepfe = ['SPY', 'QQQ', 'IWM', 'DIA'].map((t) => `<button type="button" class="tw-knopf" data-mg="${t}" aria-pressed="${t === mg.ticker}">${t}</button>`).join('');
+  box.innerHTML = `<div class="gx-wahl"><div class="tw-steuer">${knoepfe}</div>
+      <form class="v-suche" id="mg-suche"><input id="mg-feld" class="pv-select" placeholder="US-Ticker, z. B. NVDA" autocomplete="off" aria-label="Anderen US-Wert öffnen"><button type="submit" class="knopf ca-mini">Öffnen</button></form></div>
+    <div id="mg-bereich"><p class="sekundaer">Wird gerechnet (25 Jahre Kurse, Optionen, Modell; beim ersten Mal einige Sekunden) …</p></div>`;
+  box.querySelectorAll('[data-mg]').forEach((k) => k.addEventListener('click', () => mgOeffnen(k.dataset.mg)));
+  el('mg-suche').addEventListener('submit', (e) => { e.preventDefault(); const t = el('mg-feld').value.trim().toUpperCase(); if (t) mgOeffnen(t); });
+  const t = mg.ticker;
+  const d = await fetch(`/api/morgen?ticker=${encodeURIComponent(t)}`).then((r) => r.json()).catch(() => ({ fehler: 'Server nicht erreichbar.' }));
+  if (t !== mg.ticker || !el('mg-bereich')) return;
+  if (d.fehler) { el('mg-bereich').innerHTML = `<p class="meldung">${esc(d.fehler)}</p>`; return; }
+  mg.daten = d;
+  const m = d.modell ?? {}, r = d.richtung, u = mgUrteil(d), b = d.band ?? {}, g = d.groesse, test = m.test;
+  const zeilen = r.zeilen.map((z, i) => `<tr class="mg-klick" data-mg-pop="faktor:${i}" tabindex="0"><td>${esc(z.name)}</td><td>${esc(z.zustand)}</td><td class="${z.quote > r.basis ? 'plus' : z.quote < r.basis ? 'minus' : ''}">${gz1.format(z.quote)} %</td><td>${mgPp(z.quote - r.basis)}</td><td>${twProz(z.schnitt, gz2)}</td><td>${gz0.format(z.n)}</td>
+    <td>${z.p_wert < 0.001 ? '< 0,001' : gz2.format(z.p_wert)}</td><td>${z.auffaellig ? '<span class="plus">signifikant</span>' : '<span class="sekundaer">–</span>'}</td></tr>`).join('');
+  const prot = (d.protokoll ?? []).slice().reverse().map((p) => `<tr><td>${mgTag(p.tag)}</td><td>${p.groesse != null ? `±${gz2.format(p.groesse)} %` : '–'}</td><td>${p.p_hoch != null ? `${gz0.format(p.p_hoch)} %` : '–'}</td>
+    <td class="${klasse(p.echt)}">${p.echt == null ? 'offen' : twProz(p.echt, gz2)}</td><td>${p.echt == null || p.groesse == null ? '' : Math.abs(p.echt) <= p.groesse ? 'innerhalb' : '<b>größer</b>'}</td></tr>`).join('');
+  const vorsprung = test ? test.treffer - test.immer_hoch : 0;
+  const besteZone = test?.kalibrierung?.at(-1);
+  el('mg-bereich').innerHTML = `
+    ${ggLage(`${esc(mgName(d.ticker))} am ${mgTag(d.naechster_tag)}: Der Optionsmarkt erwartet eine Bewegung von etwa ±${g ? gz2.format(g.prozent) : '–'} %. Richtungssignal: <b>${esc(u.name)}</b>. ${u.satz}`)}
+    <div class="mg-oben">
+      <section class="karte"><h2>Erwartete Spanne (Implied Move) ${mgInfo('spanne')}</h2>
+        ${g ? `<p class="mg-zahl">±${gz2.format(g.prozent)} %</p><p class="tf-unter">Schluss ${mgTag(d.naechster_tag)} mit 68 % Wahrscheinlichkeit zwischen <b>${gz2.format(d.kurs * (1 - g.sigma / 100))}</b> und <b>${gz2.format(d.kurs * (1 + g.sigma / 100))}</b> · Kurs ${gz2.format(d.kurs)}${g.veraltet ? ' · <span class="minus">Stand veraltet</span>' : ''}</p>${mgGlocke(d)}` : '<p class="sekundaer">Keine eingepreiste Bewegung (keine Optionen bei Yahoo).</p>'}
+        <p class="tf-unter">${g?.aus_index ? `Aus ${esc(g.aus_index)}` : g?.genau ? 'Straddle mit Verfall morgen' : g ? `Straddle bis ${datumKurz(g.verfall)}, auf einen Tag umgerechnet` : ''}${d.vix1d ? ` · VIX1D ${gz2.format(d.vix1d.wert)} → ±${gz2.format(d.vix1d.erwartet)} %` : ''}${g?.hist ? ` · normaler Tag ±${gz2.format(g.hist.mittel)} %, größer als heute eingepreist an ${gz0.format(g.hist.anteil_groesser)} % der Tage` : ''}</p></section>
+      <section class="karte"><h2>Richtungssignal ${mgInfo('signal')}</h2>
+        <p class="mg-zahl mg-urteil ${u.klasse}">${esc(u.name)}</p>
+        <p class="tf-unter">${u.satz}</p>
+        ${mgLeiter(d)}
+        ${m.p_hoch != null ? `<p class="tf-unter">Modell heute: P(steigt) ${gz1.format(m.p_hoch)} % (Spanne ${gz1.format(m.spanne[0])}–${gz1.format(m.spanne[1])} %) · höher als an ${gz0.format(m.perzentil)} % aller früheren Tage</p>` : ''}</section>
+    </div>
+    <section class="karte"><h2>Implied gegen realisiert, letzte ${b.daten?.length ?? 0} Tage ${mgInfo('band')}</h2>
+      <div class="mg-kpis"><div><span>Tage im Band</span><b>${b.im_band != null ? gz0.format(b.im_band) : '–'} %</b><small>fair ≈ 68 %</small></div>
+        <div><span>Echte zu eingepreister Bewegung</span><b>${b.verhaeltnis != null ? `${gz2.format(b.verhaeltnis)}×` : '–'}</b><small>${b.verhaeltnis == null ? '' : b.verhaeltnis < 0.9 ? 'Optionen eher zu teuer' : b.verhaeltnis > 1.1 ? 'Optionen eher zu billig' : 'passend bewertet'}</small></div>
+        <div><span>Grundlage</span><b class="mg-klein">${esc(b.quelle ?? '–')}</b><small>Fahr über einen Tag</small></div></div>
+      ${mgBand(d)}</section>
+    ${test ? `<section class="karte"><h2>Modellgüte (Out-of-Sample seit ${test.von}) ${mgInfo('guete')}</h2>
+      <p class="mg-fazit ${vorsprung > 0 ? 'plus' : ''}">${vorsprung > 0 ? `Das Modell hat „steigt immer“ geschlagen (${mgPp(vorsprung)}).` : `Insgesamt nicht besser als „steigt immer“ (${mgPp(vorsprung)}).`} ${besteZone ? `In der Zone „${esc(besteZone.name)}“ stieg der Markt an ${gz1.format(besteZone.eingetreten)} % der Tage (${mgPp(besteZone.eingetreten - besteZone.basis)}, Ø ${twProz(besteZone.schnitt, gz2)}).` : ''}</p>
+      <div class="mg-kpis"><div><span>Trefferquote Modell</span><b>${gz1.format(test.treffer)} %</b><small>Richtung richtig</small></div>
+        <div><span>Regel „steigt immer“</span><b>${gz1.format(test.immer_hoch)} %</b><small>zum Vergleich</small></div>
+        <div><span>Brier-Skill</span><b class="${test.brier_skill > 0 ? 'plus' : 'minus'}">${twProz(test.brier_skill, gz2)}</b><small>über 0 = genauer als normal</small></div>
+        <div><span>Getestete Tage</span><b>${gz0.format(test.n)}</b><small>ohne Vorwissen</small></div></div>
+      ${mgGuete(d)}
+      <p class="tf-unter">Je Zone links: was das Modell im Schnitt vorhergesagt hat, rechts: wie oft der Markt wirklich gestiegen ist. Ein brauchbares Modell hat links und rechts eine Treppe nach rechts oben, und die rechten Balken liegen bei „stärker“ über der Linie.</p></section>` : ''}
+    <section class="karte"><h2>Einzelfaktoren ${mgInfo('faktoren')}</h2>
+      <p class="tf-unter">Normal steigt ${esc(d.ticker)} an ${gz1.format(r.basis)} % der Tage (Ø ${twProz(r.basis_schnitt, gz2)}, n = ${gz0.format(r.n)}). Klick auf eine Zeile für alle Stufen.</p>
+      <div class="gg-tabelle-rahmen"><table class="gg-tabelle"><thead><tr><th>Faktor</th><th>Stand heute</th><th>Anstiege</th><th>gegen normal</th><th>Ø Folgetag</th><th>n</th><th>p</th><th></th></tr></thead><tbody>${zeilen}</tbody></table></div></section>
+    <section class="karte"><h2>Prognose-Protokoll</h2><p class="tf-unter">Vinter speichert jeden Tag die Vorhersage und vergleicht sie mit dem Ergebnis. Diese Sammlung wächst ab dem 03.12.2026.</p>
+      <div class="gg-tabelle-rahmen"><table class="gg-tabelle"><thead><tr><th>Tag</th><th>eingepreist</th><th>P(steigt)</th><th>wirklich</th><th></th></tr></thead><tbody>${prot}</tbody></table></div></section>
+    <details class="karte es-methode"><summary>Methode, Quellen und Grenzen</summary>
+      <p><b>Spanne:</b> Call plus Put am Geld mit dem nächsten Verfall (Yahoo, verzögert), auf einen Handelstag umgerechnet = erwartete Bewegung in eine Richtung. Bei SPY zusätzlich VIX1D: ÷ √252 = Standardabweichung, × 0,8 = erwartete Bewegung. Die Glockenkurve nimmt eine Normalverteilung an; echte Tage haben dickere Ränder.</p>
+      <p><b>Implied gegen realisiert:</b> SPY aus dem VIX, QQQ aus dem VXN, IWM aus dem RVX, DIA aus dem VXD des Vortags (30-Tage-Maße, für einen Tag eine Näherung); andere Werte aus der Schwankung der 20 Tage davor.</p>
+      <p><b>Richtung:</b> Bewegung heute geteilt durch die Schwankung der letzten 20 Tage, RSI 2, 200-Tage-Linie, VIX gegen seinen 20-Tage-Schnitt, Monatswechsel, Montag. Logistische Regression auf Stufen dieser Faktoren (dazu „überverkauft im Aufwärtstrend“). Zonen nach dem Rang aller Walk-Forward-Vorhersagen (unterste 10 %, 10–30 %, 30–70 %, 70–90 %, oberste 10 %).</p>
+      <p><b>Grenzen:</b> Ein Tag ist fast Münzwurf, die normale Quote liegt schon über 50 %, weil Aktien langfristig steigen. Kleine Vorteile verschwinden leicht. Keine Empfehlung.</p>
+    </details>`;
+  el('mg-bereich').querySelector('.mg-glocke')?.addEventListener('pointermove', mgGlockeMaus);
+  el('mg-bereich').querySelector('.mg-glocke')?.addEventListener('pointerleave', (e) => { mgPopZu(); e.currentTarget.querySelector('.mg-g-maus').hidden = true; });
+  el('mg-bereich').querySelectorAll('.mg-tag').forEach((n) => {
+    n.addEventListener('pointerenter', (e) => mgPop(mgTagPop(d, +n.dataset.mgPop.split(':')[1]), { x: e.clientX + 12, y: e.clientY + 8 }, false));
+    n.addEventListener('pointerleave', mgPopZu);
+  });
+}
+// Klicks auf Zonen, Faktoren und ⓘ (auch im Widget)
+document.addEventListener('click', (e) => {
+  const k = e.target.closest('[data-mg-pop]');
+  if (!k || k.classList.contains('mg-tag')) return;
+  const [art, i] = k.dataset.mgPop.split(':');
+  const d = k.closest('.tf-kachel')?.mgDaten ?? mg.daten;
+  if (art === 'info') mgPop(`<p>${MG_INFO[i]}</p>`, k);
+  else if (d && art === 'zone') mgPop(mgZonePop(d, +i), k);
+  else if (d && art === 'faktor') mgPop(mgFaktorPop(d, +i), k);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches?.('[data-mg-pop]')) e.target.click(); });
+
+// Widget fürs Dashboard
+KACHELN.morgen = {
+  titel: 'Nächster Handelstag', ziel: '#morgen', min: [3, 2], std: [4, 3],
+  bezug: ['wert', 'richtung'], bezugOptional: true, titelMit: (c) => `Nächster Handelstag: ${c.optionen ?? c.name}`,
+  passt: (c) => !!c.optionen,
+  vorOeffnen: (c) => { if (c?.optionen) mg.ticker = c.optionen; },
+  async zeige(box, w, h, ctx) {
+    const t = ctx?.optionen ?? 'SPY';
+    const d = await tafelApi(`/api/morgen?ticker=${encodeURIComponent(t)}`);
+    if (d.fehler) { box.innerHTML = `<p class="tf-unter">${esc(d.fehler)}</p>`; return; }
+    const kachel = box.closest('.tf-kachel'); if (kachel) kachel.mgDaten = d;
+    const u = mgUrteil(d), g = d.groesse;
+    box.innerHTML = `<div class="mg-widget"><div><p class="tf-zahl">±${g ? gz2.format(g.prozent) : '–'} %</p><p class="tf-unter">erwartete Spanne ${mgTag(d.naechster_tag)}</p></div>
+      <div><p class="tf-zahl ${u.klasse}">${esc(u.name)}</p><p class="tf-unter">Richtungssignal${u.z ? ` · früher ${gz1.format(u.z.eingetreten)} % Anstiege (normal ${gz1.format(u.z.basis)} %)` : ''}</p></div></div>
+      ${h >= 3 ? mgLeiter(d, 460, 100, true) : ''}<p class="tf-unter">${esc(mgName(t))}</p>`;
+  },
+};
+
+// Wert per Adresse öffnen, z. B. /?wert=MU&kurz=CH (Sprung aus dem Terminal). kurz = Kürzel aus BF_WERT, leer = Alles zu diesem Wert
+(() => {
+  const q = new URLSearchParams(location.search), w = q.get('wert');
+  if (!w) return;
+  const k = (q.get('kurz') || '').toUpperCase(), voll = q.get('vollbild') === '1' && k === 'CH';
+  history.replaceState(null, '', location.pathname + location.hash);
+  setTimeout(() => (BF_WERT[k] || BF_WERT[''])[1](w.toUpperCase()), voll ? 0 : 400);
+  if (!voll) return;
+  // Eingebettet im Terminal: Chart gleich im Vollbild, Schließen gibt dem Terminal Bescheid
+  tvEingebettet = window.parent !== window;
+  document.body.classList.add('tv-eingebettet');
+  tvEingebettetZeigen(w.toUpperCase());
+})();
+// Im Terminal eingebettet: bis der Chart im Vollbild steht, ist von der Seite nichts zu sehen (html.tv-nur), dann Bescheid ans Terminal
+function tvEingebettetZeigen(t) {
+  document.documentElement.classList.add('tv-nur');
+  if (t && caWahl.ticker && t !== caWahl.ticker.toUpperCase()) caLaden(t);
+  const start = Date.now(), warte = setInterval(() => {
+    if (el('tv') && tv.chart && (!t || String(tv.ticker).toUpperCase() === t)) {
+      clearInterval(warte); tvVollbild(true);
+      document.documentElement.classList.remove('tv-nur');
+      if (tvEingebettet) window.parent.postMessage({ vinter: 'vollbild-bereit', ticker: tv.ticker }, location.origin);
+    } else if (Date.now() - start > 120000) { clearInterval(warte); document.documentElement.classList.remove('tv-nur'); }
+  }, 100);
+}
+addEventListener('message', (e) => {
+  const d = e.data;
+  if (!tvEingebettet || e.origin !== location.origin || d?.vinter !== 'terminal') return;
+  if (d.art === 'wert') tvEingebettetZeigen(String(d.ticker || '').toUpperCase());
+  if (d.art === 'gross') { tvTerminalGross = !!d.an; tvTerminalKnopf(); }
+  if (d.art === 'linie' && tv.haupt) {
+    if (tv.terminalLinie) { try { tv.haupt.removePriceLine(tv.terminalLinie); } catch {} }
+    tv.terminalLinie = d.preis == null ? null : tv.haupt.createPriceLine({ price: d.preis, color: '#d8c06a', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: d.name || '' });
+  }
+  if (d.art === 'tag' && tv.chart && d.datum) {
+    const t = Date.parse(d.datum + 'T12:00:00Z') / 1000, tage = tv.intervall === '1d' ? 60 : tv.intervall === '1wk' || tv.intervall === '1mo' ? 400 : 5;
+    try { tv.chart.timeScale().setVisibleRange({ from: t - tage * 86400, to: t + tage * 86400 }); } catch {}
+  }
+});
+// Am PC ersetzt das Terminal das Dashboard: der Menüpunkt führt dorthin, der Extra-Knopf in der Kopfzeile entfällt
+if (matchMedia('(min-width: 900px)').matches) {
+  const t = document.querySelector('.tabs a.tab[data-seite="tafel"]');
+  if (t) { t.href = '/terminal'; t.title = 'Terminal (zurück über „Vinter“ oben links)'; }
+  document.querySelector('a.tm-link')?.remove();
+}

@@ -73,6 +73,8 @@ def _pruefen(daten: dict) -> dict:
             w = min(SPALTEN, max(1, int(k.get("w", 3))))
             h = min(MAX_ZEILEN, max(1, int(k.get("h", 2))))
             kachel = {"art": art, "w": w, "h": h}
+            if k.get("gruppe") == "b":  # zweite verknüpfte Gruppe (To-do K4)
+                kachel["gruppe"] = "b"
             # Lage im Raster (fehlt bei alten Layouts, dann ordnet die Oberfläche sie selbst ein)
             if isinstance(k.get("x"), int) and isinstance(k.get("y"), int):
                 kachel["x"] = min(SPALTEN - w, max(0, k["x"]))
@@ -80,11 +82,12 @@ def _pruefen(daten: dict) -> dict:
             kacheln.append(kachel)
         eintrag = {"name": name, "kacheln": kacheln}
         # Arbeitsplatz: an einen Wert oder eine Marktrichtung gebunden (siehe app/markt/bezug.py)
-        bezug = lay.get("bezug")
-        if isinstance(bezug, dict) and bezug.get("art") in ("wert", "richtung"):
-            bid = str(bezug.get("id", "")).strip()[:60]
-            if bid and re.fullmatch(r"[\w^.=:\- &/(),]{1,60}", bid):
-                eintrag["bezug"] = {"art": bezug["art"], "id": bid, "name": str(bezug.get("name") or bid)[:60]}
+        for feld in ("bezug", "bezug_b"):
+            bezug = lay.get(feld)
+            if isinstance(bezug, dict) and bezug.get("art") in ("wert", "richtung"):
+                bid = str(bezug.get("id", "")).strip()[:60]
+                if bid and re.fullmatch(r"[\w^.=:\- &/(),]{1,60}", bid):
+                    eintrag[feld] = {"art": bezug["art"], "id": bid, "name": str(bezug.get("name") or bid)[:60]}
         if re.fullmatch(r"[a-z]{1,4}", str(lay.get("vorlage", ""))):
             eintrag["vorlage"] = lay["vorlage"]
         # Eigene Reihenfolge fürs Handy (eine Spalte): Liste aus Widget und Höhe. Fehlt sie, zeigt das Handy
@@ -93,10 +96,11 @@ def _pruefen(daten: dict) -> dict:
             handy, gesehen = [], set()
             for k in lay["handy"][:MAX_KACHELN]:
                 art = str((k or {}).get("art", ""))
-                if not re.fullmatch(r"[a-z0-9-]{1,30}", art) or art in gesehen:
+                gruppe = "b" if (k or {}).get("gruppe") == "b" else ""
+                if not re.fullmatch(r"[a-z0-9-]{1,30}", art) or (art, gruppe) in gesehen:
                     continue
-                gesehen.add(art)
-                handy.append({"art": art, "h": min(MAX_ZEILEN, max(1, int(k.get("h", 3))))})
+                gesehen.add((art, gruppe))
+                handy.append({"art": art, "h": min(MAX_ZEILEN, max(1, int(k.get("h", 3)))), **({"gruppe": "b"} if gruppe else {})})
             eintrag["handy"] = handy
         layouts.append(eintrag)
     if not layouts:

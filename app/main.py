@@ -148,6 +148,12 @@ def web_app_manifest():
     return FileResponse(Path(__file__).parent / "static" / "manifest.webmanifest", media_type="application/manifest+json")
 
 
+@app.get("/terminal")
+def terminal_seite():
+    """Terminal-Modus (K23): dichte Bildschirme für PC und iPad."""
+    return FileResponse(Path(__file__).parent / "static" / "terminal.html", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/anmelden")
 def anmelde_seite():
     return FileResponse(Path(__file__).parent / "seiten" / "anmelden.html", headers={"Cache-Control": "no-cache"})
@@ -1155,6 +1161,26 @@ def szenario_liste(b: Benutzer = Ich):
     return {"sets": sets(b), "beispiel": beispiel()}
 
 
+@app.get("/api/morgen")
+def morgen_api(ticker: str = "SPY"):
+    """Eingepreiste Bewegung des nächsten Handelstags und Richtung mit Statistik (app/markt/morgen.py)."""
+    from .markt.morgen import rechnen
+    try:
+        return rechnen(ticker)
+    except Exception as f:  # noqa: BLE001
+        return {"fehler": f"Die Rechnung ist fehlgeschlagen ({type(f).__name__})."}
+
+
+@app.get("/api/szenario/implied")
+def szenario_implied(ticker: str):
+    """Implied Move mit Richtung (K17): Move, Stichtag und Richtungs-Hinweise für den Szenario-Rechner."""
+    from .markt.implied_richtung import vorschlag
+    try:
+        return vorschlag(ticker)
+    except Exception as f:  # noqa: BLE001
+        return {"fehler": f"Die Optionsdaten sind gerade nicht abrufbar ({type(f).__name__})."}
+
+
 @app.post("/api/szenario/rechnen")
 async def szenario_rechnen(request: Request, b: Benutzer = Ich):
     from .nutzer.szenario import rechnen
@@ -1979,6 +2005,19 @@ def chart_earnings(ticker: str):
         return {"termine": []}
 
 
+@app.get("/api/chart/news")
+def chart_news(ticker: str):
+    """Schlagzeilen zu einem Wert von Yahoo (3 Stunden gemerkt, gleicher Speicher wie die Thesen-News)."""
+    from .markt.news import hole_yahoo, mit_cache
+    from .nutzer.chartanalyse import ChartFehler, pruefe_ticker
+    try:
+        t = pruefe_ticker(ticker)
+    except ChartFehler as fehler:
+        return {"fehler": str(fehler), "meldungen": []}
+    meldungen, fehlgeschlagen = mit_cache(f"news-y:{t}", lambda: hole_yahoo(t))
+    return {"ticker": t, "meldungen": sorted(meldungen, key=lambda m: m["zeit"], reverse=True), "fehler": "Yahoo-News gerade nicht erreichbar." if fehlgeschlagen and not meldungen else None}
+
+
 @app.get("/api/chart/kurs")
 def chart_kurs(ticker: str):
     from .nutzer.chartanalyse import ChartFehler, pruefe_ticker
@@ -2169,6 +2208,16 @@ def nachrichten_geschichten_route(stunden: int = 24, b: Benutzer = Ich):
         return uebersicht(b, stunden)
     except Exception:
         return {"fehler": "Der Newsfeed konnte gerade nicht geladen werden."}
+
+
+@app.get("/api/livestreams")
+def livestreams_liste():
+    """Welche Finanz- und Nachrichtensender gerade live auf YouTube senden (3 Min. gemerkt)."""
+    from .markt.livestreams import livestreams
+    try:
+        return livestreams()
+    except Exception:
+        return {"fehler": "Die Livestreams konnten gerade nicht geprüft werden."}
 
 
 @app.get("/api/nachrichten/live")
