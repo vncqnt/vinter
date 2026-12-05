@@ -3,9 +3,14 @@
 US-Werte kommen während der US-Handelszeit jede Minute von Finnhub, europäische Werte während
 der Xetra-Handelszeit alle 5 Minuten gemeinsam von Yahoo, sonst stündlich. Fällt eine Quelle
 aus, wird der letzte bekannte Kurs verwendet und als veraltet markiert.
+
+23/5-Handel (ab 06.12.2026): Außerhalb des Kernhandels (Overnight, vor- und nachbörslich) kommen
+US-Kurse von Yahoo Spark mit includePrePost (20 Werte je Anfrage, Sekunden alt), alle 5 Minuten,
+sonst stündlich. Finnhubs Gratis-Kurs bleibt nach 16 Uhr beim Schlusskurs stehen (geprüft 04.12.2026).
 """
 import time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import yaml
 import yfinance as yf
@@ -13,7 +18,7 @@ import yfinance as yf
 from ..cache import STUNDE, TAG, markt_lesen as cache_lesen, markt_schreiben as cache_schreiben
 from ..konfig import MARKT_DATEN
 from . import finnhub
-from .boersen import EU, US, boerse_von, ist_offen
+from .boersen import ERWEITERT, EU, SITZUNG_NAME, US, boerse_von, ist_offen, us_erweitert
 
 FUENF_MINUTEN = 5 * 60
 EINE_MINUTE = 55  # knapp unter 60, damit der Minutentakt der Seite immer einen neuen Kurs bekommt
@@ -41,7 +46,45 @@ def _max_alter(ticker: str) -> int:
         return FUENF_MINUTEN
     if boerse == US and ist_offen(US) and finnhub.verfuegbar():
         return EINE_MINUTE
+    if boerse == US and us_erweitert():
+        return FUENF_MINUTEN
     return STUNDE
+
+
+def _ny_datum(ts) -> str | None:
+    """Datum in New York zu einem Unix-Zeitstempel."""
+    try:
+        return datetime.fromtimestamp(int(ts), ZoneInfo("America/New_York")).date().isoformat()
+    except Exception:
+        return None
+
+
+def _spark(tickers: list[str]) -> dict:
+    """Letzter Kurs je US-Wert inklusive Overnight, Vor- und Nachbörse (Yahoo Spark, bis 20 je Anfrage)."""
+    from .live import _SITZUNG, handelstag, sitzung_art, _minute
+    aus = {}
+    for i in range(0, len(tickers), 20):
+        teil = tickers[i:i + 20]
+        try:
+            r = _SITZUNG.get("https://query1.finance.yahoo.com/v7/finance/spark",
+                             params={"symbols": ",".join(teil), "range": "2d", "interval": "1m", "includePrePost": "true"}, timeout=10)
+            r.raise_for_status()
+            for x in (r.json().get("spark") or {}).get("result") or []:
+                res = (x.get("response") or [{}])[0]
+                ts, schluss = res.get("timestamp") or [], ((res.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
+                paare = [(t, c) for t, c in zip(ts, schluss) if c is not None]
+                if not paare:
+                    continue
+                t, c = paare[-1]
+                meta = res.get("meta") or {}
+                art = sitzung_art(_minute(t))
+                aus[x["symbol"]] = {"preis": float(c), "waehrung": meta.get("currency") or "USD", "stand": handelstag(t),
+                                    "quelle": "yahoo-erweitert", "zeitpunkt": int(t), "sitzung": art,
+                                    "schluss": meta.get("regularMarketPrice"),
+                                    "schluss_stand": _ny_datum(meta.get("regularMarketTime"))}
+        except Exception:
+            continue
+    return aus
 
 
 def vorladen(tickers: list[str]) -> None:
@@ -49,6 +92,13 @@ def vorladen(tickers: list[str]) -> None:
     if not ist_offen(US):  # dann zählen auch die deutschen Notierungen der US-Werte
         zweit = _zweitboerse_lesen()
         tickers = list(tickers) + [zweit[t] for t in tickers if boerse_von(t) == US and zweit.get(t)]
+    # US-Werte außerhalb des Kernhandels gesammelt mit Vor-/Nachbörse und Overnight
+    if not ist_offen(US):
+        us = [t for t in dict.fromkeys(tickers) if boerse_von(t) == US]
+        us_faellig = [t for t in us if (lambda d, a: not d or a >= _max_alter(t))(*cache_lesen(f"kurs:{t}"))]
+        if us_faellig:
+            for t, neu in _spark(us_faellig).items():
+                cache_schreiben(f"kurs:{t}", neu)
     bekannt = {t: cache_lesen(f"kurs:{t}") for t in tickers}
     faellig = {}  # Ticker -> Währung, nur Werte mit bereits bekannter Währung
     for t, (daten, alter) in bekannt.items():
@@ -85,6 +135,8 @@ def vorladen(tickers: list[str]) -> None:
 def aktualitaet(ticker: str, daten: dict) -> str:
     """'echtzeit', 'verzoegert' oder 'schluss' (Börse gerade geschlossen)."""
     boerse = boerse_von(ticker)
+    if boerse == US and daten.get("sitzung") in ERWEITERT and us_erweitert() and time.time() - daten.get("zeitpunkt", 0) <= 15 * 60:
+        return "verzoegert"   # außerhalb des Kernhandels gehandelt, Anzeige mit Sitzung (handelsplatz)
     if boerse and not ist_offen(boerse):
         return "schluss"
     if daten.get("quelle") == "finnhub" and time.time() - daten["zeitpunkt"] <= ECHTZEIT_MAX_ALTER:
@@ -98,6 +150,11 @@ def _rohkurs(ticker: str) -> tuple[dict | None, bool]:
     daten, alter = cache_lesen(schluessel)
     if daten and alter < _max_alter(ticker):
         return daten, False
+    if boerse_von(ticker) == US and not ist_offen(US):
+        neu = _spark([ticker]).get(ticker)
+        if neu:
+            cache_schreiben(schluessel, neu)
+            return neu, False
     if boerse_von(ticker) == US and finnhub.verfuegbar():
         neu = finnhub.kurs(ticker)
         if neu:
@@ -130,6 +187,13 @@ def kurs_eur(ticker: str, vorboerse: bool = True) -> dict:
     vorboerse=False schaltet das ab: dann zählt nur der Handel in New York.
     """
     ergebnis = _kurs_eur(ticker)
+    if not vorboerse and ergebnis.get("sitzung") and ergebnis.get("schluss") and ergebnis.get("preis"):
+        # nur New York: Kurs aus Vor-/Nachbörse oder Overnight durch den letzten regulären Schluss ersetzen
+        fx = ergebnis["preis_eur"] / ergebnis["preis"]
+        ergebnis = {k: v for k, v in ergebnis.items() if k not in ("handelsplatz", "sitzung")}
+        ergebnis.update(preis=ergebnis["schluss"], preis_eur=ergebnis["schluss"] * fx,
+                        stand=ergebnis.get("schluss_stand") or ergebnis["stand"], aktualitaet="schluss")
+        return ergebnis
     if not vorboerse or boerse_von(ticker) != US or ist_offen(US) or not ergebnis.get("stand"):
         return ergebnis
     zweit = zweitboerse(ticker)
@@ -167,6 +231,9 @@ def _kurs_eur(ticker: str) -> dict:
         "status": "veraltet" if veraltet else "aktuell",
         "aktualitaet": aktualitaet(ticker, daten),
         "aktualisiert": zeit_des_abrufs(f"kurs:{ticker}"),
+        **({"handelsplatz": SITZUNG_NAME[daten["sitzung"]], "sitzung": daten["sitzung"],
+            "schluss": daten.get("schluss"), "schluss_stand": daten.get("schluss_stand")}
+           if daten.get("sitzung") in ERWEITERT else {}),
     }
 
 
@@ -265,15 +332,26 @@ def waehrung_von(ticker: str) -> str | None:
     return daten.get("waehrung") if daten else None
 
 
-def minutenkurse(tickers: list[str]) -> dict:
-    """1-Minuten-Schlusskurse der letzten Tage je Ticker, in deutscher Zeit."""
-    tabelle = yf.download(tickers, period="5d", interval="1m", auto_adjust=False, progress=False, group_by="ticker", threads=True)
+def ohne_ausreisser(reihe, grenze: float = 0.02):
+    """Entfernt einzelne Fehldrucke: Kurse, die über 2 % vom Median der 15 Minuten drumherum liegen.
+    Ein echter Sprung bleibt, weil danach der Median mitzieht."""
+    median = reihe.rolling(15, center=True, min_periods=3).median()
+    return reihe[(reihe / median - 1).abs().fillna(0) <= grenze]
+
+
+def minutenkurse(tickers: list[str], erweitert: bool = False) -> dict:
+    """1-Minuten-Schlusskurse der letzten Tage je Ticker, in deutscher Zeit.
+    erweitert=True: bei US-Werten auch Overnight, Vor- und Nachbörse (Fehldrucke werden entfernt)."""
+    tabelle = yf.download(tickers, period="5d", interval="1m", auto_adjust=False, progress=False, group_by="ticker",
+                          threads=True, prepost=erweitert)
     ergebnis = {}
     for ticker in tickers:
         try:
             reihe = tabelle[ticker]["Close"].dropna()
         except KeyError:
             continue
+        if erweitert and len(reihe):
+            reihe = ohne_ausreisser(reihe)
         if len(reihe):
             ergebnis[ticker] = reihe.tz_convert("Europe/Berlin")
     return ergebnis

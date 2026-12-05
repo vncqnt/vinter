@@ -45,6 +45,7 @@ def _zeile(eintrag: dict) -> dict:
     zeile = {
         **eintrag, "kurs_eur": kurs["preis_eur"], "kurs_stand": kurs["stand"], "kurs_status": kurs["status"],
         "kurs_aktualitaet": kurs.get("aktualitaet"), "kurs_aktualisiert": kurs.get("aktualisiert"),
+        "kurs_handelsplatz": kurs.get("handelsplatz"),
         "tag": None, "vielfaches": None, "aussergewoehnlich": False,
     }
     if kurs["preis_eur"] is not None:

@@ -9,6 +9,10 @@ am Abend in Frankfurt oder New York zustande kam. ETFs, die es frei nur in Londo
 gibt, laufen nach 17:30 mit einem US-ETF auf denselben Index weiter (daten/markt/stellvertreter.yaml),
 wie bei Trade Republic, wo sie bis 23 Uhr gehandelt werden. Das kommt Trade Republic nahe, ist aber nicht
 identisch: Abweichungen von einigen Zehntelprozent sind normal.
+
+Seit dem 23/5-Handel in den USA (ab 06.12.2026) zählen bei US-Werten auch die Kurse aus Overnight,
+Vor- und Nachbörse in New York, aber nur zwischen 7 und 23 Uhr deutscher Zeit. Die Ansicht „seit
+der Eröffnung in New York“ bleibt beim Kernhandel (15:30 bis 22:00 Uhr).
 """
 from datetime import datetime, timezone
 
@@ -25,6 +29,7 @@ from .tr_parser import lade_trades
 from .verlauf import _juengster
 
 OFFEN_INTERVALL = 90  # während der Handelszeit höchstens 90 Sekunden alt
+TR_START_STUNDE, TR_ENDE_STUNDE = 7, 23  # US-Kurse außerhalb des Kernhandels nur in diesem Fenster
 TR_BEGINN = 8 * 60  # die Achse beginnt um 8 Uhr wie der Handel in Frankfurt
 STELLVERTRETER_DATEI = MARKT_DATEN / "stellvertreter.yaml"
 
@@ -63,16 +68,21 @@ def _abends_fortfuehren(heimat: pd.Series, ersatz: pd.Series) -> pd.Series:
     return pd.concat(teile).sort_index()
 
 
-def _euro_minuten(werte: dict[str, str]) -> dict[str, pd.Series]:
+def _euro_minuten(werte: dict[str, str], erweitert: bool = False) -> dict[str, pd.Series]:
     """Minutenkurse in Euro je ISIN, aus dem jeweils jüngsten Kurs aller Handelsplätze kombiniert.
-    werte: ISIN -> Ticker der Heimatbörse."""
+    werte: ISIN -> Ticker der Heimatbörse. erweitert=True nimmt bei US-Werten Overnight, Vor- und
+    Nachbörse dazu, aber nur zwischen 7 und 23 Uhr deutscher Zeit (so lange handelt Trade Republic)."""
     plaetze = {isin: _plaetze(t) for isin, t in werte.items()}
     vertreter = {t: s for t, s in _stellvertreter().items() if t in werte.values() and s}
     alle = sorted({p for liste in plaetze.values() for p in liste} | set(vertreter.values()))
     waehrung = {p: waehrung_von(p) or ("EUR" if p.endswith((".DE", ".F")) else None) for p in alle}
     waehrung.update({s: waehrung_von(s) or "USD" for s in vertreter.values()})  # US-ETFs handeln in Dollar
     fremd = sorted({_einheit(w)[0] for w in waehrung.values() if w} - {"EUR"})
-    minuten = minutenkurse(alle + [f"{w}EUR=X" for w in fremd])
+    minuten = minutenkurse(alle + [f"{w}EUR=X" for w in fremd], erweitert=erweitert)
+    if erweitert:
+        for p, reihe in list(minuten.items()):
+            if boerse_von(p) == US:
+                minuten[p] = reihe[(reihe.index.hour >= TR_START_STUNDE) & (reihe.index.hour < TR_ENDE_STUNDE)]
 
     def in_euro(platz: str) -> pd.Series | None:
         reihe, w = minuten.get(platz), waehrung.get(platz)
@@ -125,7 +135,7 @@ def _bestand(b: Benutzer, ohne_krypto: bool) -> tuple[dict, dict, dict, list]:
 
 def _berechne_tr(b: Benutzer) -> dict:
     ticker, anfang, heutige, trades = _bestand(b, ohne_krypto=True)
-    kurse = _euro_minuten(ticker)
+    kurse = _euro_minuten(ticker, erweitert=True)
     jetzt = pd.Timestamp.now(tz="Europe/Berlin")
     mitternacht = jetzt.normalize()
     heute = {i: r[r.index >= mitternacht] for i, r in kurse.items()}

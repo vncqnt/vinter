@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from .konfig import ANMELDUNG, DATEN, PROGRAMM
 
-VERSION = "0.18.0 (04.12.2026)"
+VERSION = "0.18.1 (05.12.2026)"
 START = datetime.now()
 _sperre = threading.Lock()
 _jobs: dict[str, dict] = {}

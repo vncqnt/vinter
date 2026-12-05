@@ -17,6 +17,11 @@
 }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #2a3036 transparent; }
 html, body { height: 100%; margin: 0; }
+/* iPad: Platz für Uhrzeit, Datum und Akku oben (Statusleiste mit unscharfem Hintergrund) und für Ränder */
+/* Am iPad (Touch) zusätzlich etwas Luft: Die Statusleiste blendet weich in die Seite über, ohne harte Kante */
+:root { --oben: env(safe-area-inset-top); }
+@media (hover: none) and (pointer: coarse) { :root { --oben: calc(env(safe-area-inset-top) + 12px); } }
+body { box-sizing: border-box; padding: var(--oben) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 body { display: grid; grid-template-rows: 28px auto 1fr 20px; background: var(--grund); color: var(--text); font: 400 11.5px/1.3 Manrope, system-ui, sans-serif; overflow: hidden; }
 .mono, td.z, .zahl { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .plus { color: var(--gewinn); } .minus { color: var(--verlust); }
@@ -60,6 +65,18 @@ kbd { font: 10px var(--mono); border: 1px solid var(--fuge); border-bottom-width
 .fenster > header .reiter span { font-size: 10.5px; color: var(--grau); padding: 1px 6px; cursor: pointer; }
 .fenster > header .reiter span.an { color: var(--text); background: #1d2328; }
 .fenster > header .mehr { color: var(--grau); cursor: pointer; }
+.fenster > header .gross-knopf { display: none; flex: none; margin: 0 -4px 0 0; padding: 0 6px; height: 22px; border: 0; background: none; color: var(--grau); font: inherit; font-size: 13px; line-height: 22px; cursor: pointer; }
+.fenster > header .gross-knopf:hover { color: var(--text); }
+.fenster:hover > header .gross-knopf { display: block; }
+@media (hover: none) and (pointer: coarse) {
+  /* Knopf bleibt klein, die Trefferfläche reicht unsichtbar bis etwa 46 × 46 px (nach links und ins Fenster hinein) */
+  #raster .fenster > header { position: relative; z-index: 2; overflow: visible; }
+  #raster .fenster > header .titel { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .fenster > header .gross-knopf, .fenster:hover > header .gross-knopf { display: block; position: relative; min-width: 30px; color: var(--text); touch-action: manipulation; }
+  .fenster > header .gross-knopf::after { content: ''; position: absolute; top: -4px; right: -4px; bottom: -20px; left: -12px; }
+  .fenster > header .gross-knopf:active { background: #1d2328; }
+  #raster [data-markt] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
 .inhalt { flex: 1; min-height: 0; overflow: auto; position: relative; display: flex; flex-direction: column; }
 .inhalt > * { flex: none; }
 .satz { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 3px 8px; color: var(--grau); border-bottom: 1px solid var(--fuge); font-size: 11.5px; }
@@ -140,7 +157,7 @@ a.kuerzel { text-decoration: none; }
 @keyframes puls { 50% { opacity: .35; } }
 .laedt { animation: puls 1.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .laedt { animation: none; } }
-.meldung { position: fixed; left: 50%; top: 40px; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--fuge); padding: 6px 12px; z-index: 20; font-size: 12px; }
+.meldung { position: fixed; left: 50%; top: calc(40px + var(--oben)); transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--fuge); padding: 6px 12px; z-index: 20; font-size: 12px; }
 
 /* Schmale Bildschirme: Terminal ist für PC und iPad gedacht */
 .schmal { display: none; }
@@ -166,7 +183,7 @@ body.shift .raster .fenster { cursor: zoom-in; }
 @media (prefers-reduced-motion: reduce) { .fenster, .leiste { transition: none; } }
 
 /* Große Ansicht (Shift+Klick) */
-.gross-ansicht { position: fixed; inset: 28px 0 20px 0; z-index: 30; background: color-mix(in srgb, var(--grund) 88%, transparent); padding: 12px; display: grid; }
+.gross-ansicht { position: fixed; inset: calc(28px + var(--oben)) env(safe-area-inset-right) calc(20px + env(safe-area-inset-bottom)) env(safe-area-inset-left); z-index: 30; background: color-mix(in srgb, var(--grund) 88%, transparent); padding: 12px; display: grid; }
 .gross-ansicht > .fenster { opacity: 1 !important; grid-column: auto; box-shadow: 0 0 0 1px var(--fuge), 0 20px 60px rgba(0, 0, 0, .6); font-size: 13px; }
 .gross-ansicht .fenster > header { height: 28px; }
 .gross-ansicht .fenster > header .titel { font-size: 13px; }
@@ -493,3 +510,70 @@ tr.markiert td { background: color-mix(in srgb, #d8c06a 16%, transparent) !impor
 .fps-box span { color: var(--matt); }
 /* Eingebetteter Chart als eigene Ebene: Bilder des Charts zwingen die Terminal-Seite nicht zum Neumalen */
 .ch-vollbild { will-change: transform; contain: strict; }
+
+/* MKT: Markt heute */
+.mkt-kopf { display: flex; align-items: baseline; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--fuge); flex-wrap: wrap; font-size: 11.5px; }
+.mkt-kopf b { font-weight: 500; }
+.mkt-tasten { display: inline-flex; gap: 2px; }
+.mkt-tasten button { background: transparent; border: 1px solid var(--fuge); color: var(--grau); font: 10px var(--mono); padding: 1px 5px; border-radius: 3px; cursor: pointer; }
+.mkt-tasten button.an { color: var(--grund); background: var(--gewinn); border-color: var(--gewinn); }
+.mkt-tasten button:hover:not(.an) { color: var(--text); }
+.mkt-wahl { background: var(--panel-2); color: var(--text); border: 1px solid var(--fuge); border-radius: 3px; font: 11px Manrope, sans-serif; padding: 1px 4px; }
+.mkt-grund { padding: 4px 8px; border-bottom: 1px solid var(--fuge); font-size: 11.5px; line-height: 1.35; }
+.mkt-grund > div:first-child { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.mkt-grund b { font-weight: 500; }
+.mkt-gruende .mkt-grund > .grau { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; }
+.mkt-gew { flex: 0 0 60px; height: 3px; background: #1a2025; position: relative; }
+.mkt-gew i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--feld); }
+.mkt-beleg { font-size: 10.5px; color: var(--grau); padding-left: 10px; }
+.mkt-beleg a { color: var(--grau); }
+.mkt-fazit { white-space: normal; }
+.mkt-balken { display: flex; flex-direction: column; }
+.mb-zeile { display: grid; grid-template-columns: minmax(3.5rem, auto) 1fr 3.6rem auto; gap: 6px; align-items: center; padding: 1px 8px; font-size: 11px; min-height: 17px; cursor: pointer; }
+.mb-zeile:hover { background: var(--panel-2); }
+.mb-n { font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 12rem; }
+.mb-bahn { position: relative; height: 8px; background: linear-gradient(90deg, transparent calc(50% - .5px), #2a3036 calc(50% - .5px), #2a3036 calc(50% + .5px), transparent calc(50% + .5px)); }
+.mb-bahn i { position: absolute; top: 0; bottom: 0; }
+.mb-bahn i.plus { background: color-mix(in srgb, var(--gewinn) 75%, transparent); }
+.mb-bahn i.minus { background: color-mix(in srgb, var(--verlust) 75%, transparent); }
+.mb-w { font: 11px var(--mono); text-align: right; }
+.mb-x { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 14rem; }
+.mkt-fuss { padding: 3px 8px; font-size: 10.5px; border-top: 1px solid var(--fuge); margin-top: auto; }
+th.mkt-an { color: var(--text); }
+td.mkt-an { outline: 1px solid color-mix(in srgb, var(--feld) 35%, transparent); outline-offset: -1px; }
+.mkt-g3 { grid-template-columns: repeat(3, 1fr); }
+.sm.mkt-welt { grid-template-columns: repeat(5, 1fr); flex: 1; }
+.mb-zeile.markiert, .mkt-grund.markiert { background: color-mix(in srgb, var(--gewinn) 12%, transparent); }
+
+/* LIVE und FLOW */
+.live-kopf { display: flex; align-items: center; gap: 10px; padding: 3px 8px; border-bottom: 1px solid var(--fuge); font-size: 10.5px; flex-wrap: wrap; }
+.live-leg i { display: inline-block; width: 8px; height: 2px; margin: 0 3px 2px 8px; vertical-align: middle; }
+.live-chart { flex: 1 1 auto !important; }
+.live-profil { flex: 1 1 auto !important; display: flex; flex-direction: column; padding: 2px 0; min-height: 0; }
+.live-profil > div { flex: 1; display: grid; grid-template-columns: 3.6rem 1fr; align-items: center; gap: 4px; padding: 0 6px; min-height: 0; }
+.live-profil > div span { font: 9.5px var(--mono); color: var(--matt); text-align: right; }
+.live-profil > div i { display: block; height: 70%; min-height: 1px; }
+.live-profil > div.hier { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.live-profil > div.hier span { color: var(--text); }
+.live-tempo td, .live-tempo th { padding: 2px 6px; }
+.live-db, .live-rv { min-height: 40px !important; }
+.live-lage { padding: 2px 8px 6px; font-size: 11px; display: flex; flex-direction: column; gap: 3px; }
+.live-lage div { display: flex; align-items: center; gap: 6px; }
+.live-lage i { width: 6px; height: 6px; border-radius: 50%; background: #3a454b; flex: none; }
+.live-lage i.plus { background: var(--gewinn); } .live-lage i.minus { background: var(--verlust); }
+.live-lage div.warn { color: #d8c06a; }
+table.live-tape tr.live-gross td { color: #d8c06a; }
+tr[data-minute] { cursor: pointer; }
+.live-anteil { height: 4px; background: color-mix(in srgb, var(--verlust) 45%, transparent); }
+.live-anteil i { display: block; height: 100%; background: color-mix(in srgb, var(--gewinn) 70%, transparent); }
+.live-gross-liste { padding: 2px 8px 6px; display: flex; flex-wrap: wrap; gap: 3px; }
+.live-gross-liste .chip { margin: 0; }
+.live-druck { min-height: 150px; }
+.gm-chart { min-height: 120px; }
+.gm-sp { flex: none; }
+.brt-chart, .btc-chart { min-height: 140px; }
+.tck-chart, .hl-chart, .fut-oi, .fut-tk { min-height: 70px; }
+.satz .warn, b.warn { color: #d8c06a; }
+.pl svg text.an, .pl svg text.at { paint-order: stroke; stroke: #0a0c0e; stroke-width: 3px; stroke-linejoin: round; }
+.satz.mehrz { white-space: normal; }
+.us-phase { font: 600 9px var(--mono); color: #d8c06a; letter-spacing: .03em; }

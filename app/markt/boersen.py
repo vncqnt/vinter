@@ -42,3 +42,23 @@ def ist_offen(boerse: str | None) -> bool:
         return bool(_kalender(boerse).is_open_on_minute(pd.Timestamp.now(tz="UTC").floor("min")))
     except Exception:  # z. B. Datum außerhalb des Kalenders: lieber seltener abfragen
         return False
+
+
+# 23/5-Handel der US-Aktien ab 06.12.2026 (NYSE Arca, Nasdaq): Overnight, vor- und nachbörslich.
+# Die Sitzungslogik steht in live.py (reine Funktionen mit Tests); hier nur die Abkürzungen für den Rest von Vinter.
+ERWEITERT = ("nacht", "vor", "nach")
+SITZUNG_NAME = {"nacht": "Overnight NY", "vor": "vorbörslich NY", "nach": "nachbörslich NY"}
+
+
+def us_sitzung() -> str:
+    """Laufende US-Sitzung: nacht, vor, offen, nach, pause oder zu."""
+    try:
+        from .live import sitzung_jetzt
+        return sitzung_jetzt()["art"]
+    except Exception:
+        return "offen" if ist_offen(US) else "zu"
+
+
+def us_erweitert() -> bool:
+    """Wird gerade außerhalb des Kernhandels mit US-Aktien gehandelt (Overnight, Vor-, Nachbörse)?"""
+    return us_sitzung() in ERWEITERT

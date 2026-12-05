@@ -140,6 +140,8 @@ const zahlen = (paare) => `<div class="zahlen" style="grid-template-columns:repe
 const legende = (eintraege) => `<div class="legz">${eintraege.map(([n, farbe]) => `<span><i style="background:${farbe}"></i>${n}</span>`).join('')}</div>`;
 
 // ---------- Kopfleiste ----------
+let usSitzung = null;   // laufende US-Sitzung (23/5-Handel), vom Server wegen Feiertagen
+async function usSitzungHolen() { try { usSitzung = await (await fetch('/api/live/sitzung')).json(); uhren(); } catch {} }
 function uhren() {
   const orte = [['NY', 'America/New_York', 9.5, 16], ['FRA', 'Europe/Berlin', 9, 17.5], ['LDN', 'Europe/London', 8, 16.5], ['TYO', 'Asia/Tokyo', 9, 15]];
   $('#uhren').innerHTML = orte.map(([n, tz, a, z]) => {
@@ -147,6 +149,13 @@ function uhren() {
     const tag = new Date().toLocaleDateString('en-US', { timeZone: tz, weekday: 'short' });
     const [h, m] = t.split(':').map(Number); const s = h + m / 60;
     const offen = !['Sat', 'Sun'].includes(tag) && s >= a && s < z;
+    if (n === 'NY' && usSitzung && !usSitzung.fehler) {
+      const sa = usSitzung.art, an = sa !== 'zu' && sa !== 'pause';
+      const ab = usSitzung.ab ? new Date(usSitzung.ab * 1000) : null;
+      const hin = `US-Aktien (23/5-Handel an NYSE Arca und Nasdaq): ${usSitzung.name}${ab ? `, ${esc(usSitzung.naechste_name)} ab ${ab.toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' })} Uhr (deine Zeit)` : ''}. New Yorker Zeit: Overnight 21–4, vorbörslich 4–9:30, Kernhandel 9:30–16, nachbörslich 16–20, Pause 20–21; Sonntag 21 Uhr bis Freitag 20 Uhr, Feiertage beachtet.`;
+      const kurz = { nacht: 'Nacht', vor: 'Vor', offen: '', nach: 'Nach', pause: 'Pause', zu: '' }[sa];
+      return `<span class="n">${n}</span> <span class="mono ${sa === 'offen' ? '' : 'zu'}" data-t="${hin}">${t}</span>${an ? `<i style="width:4px;height:4px;border-radius:50%;background:${sa === 'offen' ? 'var(--gewinn)' : '#d8c06a'};display:inline-block"></i>` : ''}${kurz ? ` <span class="us-phase" data-t="${hin}">${kurz}</span>` : ''}`;
+    }
     return `<span class="n">${n}</span> <span class="mono ${offen ? '' : 'zu'}" data-t="${n}: ${offen ? 'Börse offen' : 'Börse zu'} (ohne Feiertage)">${t}</span>${offen ? '<i style="width:4px;height:4px;border-radius:50%;background:var(--gewinn);display:inline-block"></i>' : ''}`;
   }).join('&nbsp;&nbsp;');
 }
@@ -163,7 +172,7 @@ async function ticker() {
 function fensterHtml(def, i) {
   const k = def.ziel ? `<a class="kuerzel" href="/#${def.ziel}" title="Volle Ansicht in Vinter öffnen">${def.k}</a>` : `<span class="kuerzel">${def.k}</span>`;
   return `<section class="fenster s${def.s}" data-i="${i}" data-gruppen="${(def.gruppen || []).join(' ')}"${def.reihe ? ` style="grid-row:span ${def.reihe}"` : ''}>
-    <header>${k}<span class="titel">${def.titel}</span><span class="meta"></span></header>
+    <header>${k}<span class="titel">${def.titel}</span><span class="meta"></span>${i === 'gross' ? '' : '<button class="gross-knopf" title="Groß öffnen (am PC: Shift+Klick)" aria-label="Groß öffnen">⤢</button>'}</header>
     <div class="inhalt"><div class="laedt">lädt …</div></div>
   </section>`;
 }
@@ -260,6 +269,36 @@ function grossSchliessen() {
   }
   h.remove();
 }
+// Touch-Geräte (iPad): ⤢ im Fensterkopf statt Shift+Klick; langes Drücken auf einen Markt öffnet ihn groß
+document.addEventListener('click', (e) => {
+  const gk = e.target.closest('.gross-knopf');
+  if (!gk) return;
+  e.stopPropagation();
+  grossMarkt = null;
+  grossOeffnen(+gk.closest('.fenster').dataset.i);
+}, true);
+let langDruck = null, langGeoeffnet = false;
+document.addEventListener('touchstart', (e) => {
+  clearTimeout(langDruck?.t); langDruck = null;
+  if (e.touches.length !== 1) return;
+  const fe = e.target.closest('#raster .fenster');
+  const m = e.target.closest('[data-markt]');
+  if (!fe || !m || e.target.closest('a, button, input')) return;
+  const p = e.touches[0];
+  langDruck = { x: p.clientX, y: p.clientY, t: setTimeout(() => {
+    langDruck = null; langGeoeffnet = true;
+    grossMarkt = m.dataset.markt; grossOeffnen(+fe.dataset.i);
+  }, 550) };
+}, { passive: true });
+document.addEventListener('touchmove', (e) => {
+  if (!langDruck) return;
+  const p = e.touches[0];
+  if (Math.hypot(p.clientX - langDruck.x, p.clientY - langDruck.y) > 10) { clearTimeout(langDruck.t); langDruck = null; }
+}, { passive: true });
+document.addEventListener('touchend', () => { clearTimeout(langDruck?.t); langDruck = null; }, { passive: true });
+document.addEventListener('click', (e) => {
+  if (langGeoeffnet) { langGeoeffnet = false; e.stopPropagation(); e.preventDefault(); }
+}, true);
 document.addEventListener('click', (e) => {
   if (e.target.closest('a, button, input, .register')) return;
   const ans = e.target.closest('[data-ansicht]');
@@ -324,6 +363,12 @@ function bildWaehlen() {
   clearInterval(takt); eigeneTakte.forEach(clearInterval); eigeneTakte = [];
   takt = setInterval(() => { if (!document.hidden) bildLaden(false); }, 5 * 60 * 1000);
   // Fenster mit eigenem, schnellerem Takt (z. B. Live-Ticker)
+  const bl = BILDSCHIRME[aktiv];
+  if (bl.leisteTakt) eigeneTakte.push(setInterval(() => {
+    if (document.hidden) return;
+    for (const u of bl.leisteUrls || []) delete abrufe[u];
+    bl.leiste($('#leiste')).catch(() => {});
+  }, bl.leisteTakt * 1000));
   BILDSCHIRME[aktiv].fenster.forEach((def, i) => {
     if (def.takt) eigeneTakte.push(setInterval(() => {
       if (document.hidden) return;
@@ -799,7 +844,7 @@ function volWahlGruppe() {
   return ['Wert', volReihe([volTicker]).map((t) => [t, t]), volTicker, 'vol'];
 }
 // Auswahlmenü für den VOL-Wert: Indizes, eigene US-Werte, zuletzt angesehen, Suche (Ticker oder Name)
-function volMenue(knopf, liste) {
+function volMenue(knopf, liste, waehlen = volWechseln, nurUs = true) {
   document.querySelector('.wm-menue')?.remove();
   const m = document.createElement('div');
   m.className = 'wm-menue';
@@ -843,13 +888,13 @@ function volMenue(knopf, liste) {
       box.innerHTML = lokal.map(([t, n]) => zeile(t, n)).join('') + us.map((x) => zeile(x.ticker, x.name + (x.boerse ? ' · ' + x.boerse : ''))).join('') +
         (lokal.length || us.length ? '' : `<div class="wm-leer grau">Nichts gefunden. Enter übernimmt „${esc(q.toUpperCase())}“.</div>`) +
         '<div class="wm-leer grau">Optionen gibt es nur für US-Werte.</div>';
-      if (enterNachSuche) { enterNachSuche = false; const t = box.querySelector('[data-wm]')?.dataset.wm || q; zu(); volWechseln(t); }
+      if (enterNachSuche) { enterNachSuche = false; const t = box.querySelector('[data-wm]')?.dataset.wm || q; zu(); waehlen(t); }
     }, 250);
   };
   const zu = () => { m.remove(); document.removeEventListener('mousedown', aussen, true); };
   const aussen = (e) => { if (!m.contains(e.target) && e.target !== knopf) zu(); };
   document.addEventListener('mousedown', aussen, true);
-  m.onclick = (e) => { const b = e.target.closest('[data-wm]'); if (b) { zu(); volWechseln(b.dataset.wm); } };
+  m.onclick = (e) => { const b = e.target.closest('[data-wm]'); if (b) { zu(); waehlen(b.dataset.wm); } };
   m.onkeydown = (e) => {
     const alle = [...m.querySelectorAll('[data-wm]')];
     const i = alle.indexOf(document.activeElement);
@@ -862,7 +907,7 @@ function volMenue(knopf, liste) {
       const q = feld.value.trim();
       if (q.length < 2 || !box.querySelector('.wm-sucht')) {
         const t = alle[0] && q ? alle[0].dataset.wm : q;
-        if (t) { zu(); volWechseln(t); }
+        if (t) { zu(); waehlen(t); }
       } else enterNachSuche = true;
     }
   };
@@ -1186,7 +1231,7 @@ function streuPlot(box, pts, opt = {}) {
       let s = y0 < 0 && y1 > 0 ? `<line x1="0" x2="${W}" y1="${Y(0)}" y2="${Y(0)}" stroke="#3a434a"/>` : '';
       if (opt.markeX != null) s += `<line x1="${X(opt.markeX)}" x2="${X(opt.markeX)}" y1="0" y2="2000" stroke="${css('--text')}" stroke-dasharray="4 3"/><text x="${X(opt.markeX) + 4}" y="22" class="at" style="fill:${css('--text')}">${opt.markeText || 'heute'}</text>`;
       s += pts.map((p) => `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="${p.r || 2.6}" fill="${p.farbe || css('--feld')}" opacity="${p.deck ?? 0.55}"/>`).join('');
-      s += `<line x1="${X(x0)}" x2="${X(x1)}" y1="${Y(a + b * x0)}" y2="${Y(a + b * x1)}" stroke="${css('--gold') || '#d8c06a'}" stroke-width="2"/>`;
+      if (!opt.ohneLinie) s += `<line x1="${X(x0)}" x2="${X(x1)}" y1="${Y(a + b * x0)}" y2="${Y(a + b * x1)}" stroke="${css('--gold') || '#d8c06a'}" stroke-width="2"/>`;
       return s;
     },
     hover: (mx, my, x, y, X, Y) => naechsterPunkt(pts, mx, my, X, Y)?.t || '',
@@ -2236,8 +2281,821 @@ document.addEventListener('mousemove', (e) => {
 document.addEventListener('mouseleave', () => document.querySelector('.ch-seite.nah')?.classList.remove('nah'));
 addEventListener('resize', chSeiteAnheften);
 
+// =====================================================================
+// Bildschirm MKT: Markt heute (Treiber, Sektoren, Themen, Aktivität, Breite, Welt, Termine)
+// =====================================================================
+const MKT_ZEITEN = [['tag', 'Tag'], ['woche', 'Woche'], ['monat', 'Monat'], ['ytd', 'YTD']];
+const MKT_INDIZES = [['sp500', 'S&P 500'], ['ndx', 'Nasdaq 100'], ['dax', 'DAX']];
+const merk = (k, std) => { try { return localStorage.getItem(k) || std; } catch { return std; } };
+let mktZeit = merk('terminalMktZeit', 'tag'), mktIndex = merk('terminalMktIndex', 'sp500'), mktThema = merk('terminalMktThema', '');
+const mktZeitName = () => (MKT_ZEITEN.find((z) => z[0] === mktZeit) || MKT_ZEITEN[0])[1];
+// Farbskala je Zeitraum: an einem Tag sind 3 % viel, im Jahr erst 30 %
+const MKT_SKALA = { tag: 3, woche: 6, monat: 10, ytd: 30, jahr: 30 };
+const mktZelle = (x, k = mktZeit) => `<td class="z${k === mktZeit ? ' mkt-an' : ''}" style="background:${zellFarbe(x, MKT_SKALA[k])}">${vz(x, k === 'tag' ? 2 : 1)}</td>`;
+// Fenster des aktiven Bildschirms mit diesen Kürzeln neu zeichnen (Daten kommen aus dem Zwischenspeicher)
+function fensterNeu(kuerzel) {
+  BILDSCHIRME[aktiv].fenster.forEach((def, i) => {
+    if (!kuerzel.includes(def.k)) return;
+    const el = $(`#raster .fenster[data-i="${i}"]`);
+    if (!el) return;
+    $('.titel', el).innerHTML = def.titel;
+    fensterLaden(def, el).then(zusammenhangZeigen);
+  });
+  if (grossNeu && document.querySelector('.gross-ansicht')) grossNeu();
+}
+function mktZeitWechseln(k) {
+  mktZeit = k; try { localStorage.setItem('terminalMktZeit', k); } catch {}
+  document.querySelectorAll('[data-mkt-zeit]').forEach((b) => b.classList.toggle('an', b.dataset.mktZeit === k));
+  fensterNeu(['SEK', 'THM', 'WLT']);
+}
+function mktIndexWechseln(id) {
+  mktIndex = id; try { localStorage.setItem('terminalMktIndex', id); } catch {}
+  fensterNeu(['WHY', 'BEI']);
+}
+async function mktBewegung() {
+  const d = await holen('/api/bewegung');
+  const ix = d.indizes.find((x) => x.id === mktIndex) || d.indizes[0];
+  if (!ix) throw new Error('noch keine Rechnung');
+  return { d, ix };
+}
+const indexKnoepfe = () => `<span class="mkt-tasten">${MKT_INDIZES.map(([id, n]) => `<button data-mkt-index="${id}" class="${id === mktIndex ? 'an' : ''}">${n}</button>`).join('')}</span>`;
+const knoepfeIndex = (el) => el.querySelectorAll('[data-mkt-index]').forEach((b) => { b.onclick = () => mktIndexWechseln(b.dataset.mktIndex); });
+// Waagerechte Balken um eine Nulllinie: zeilen = [{ name, wert, text, markt, t }]
+function balkenListe(zeilen, einheit = '', stellen = 1) {
+  const max = Math.max(...zeilen.map((z) => Math.abs(z.wert || 0))) || 1;
+  return `<div class="mkt-balken">${zeilen.map((z) => {
+    const b = Math.abs(z.wert || 0) / max * 50;
+    return `<div class="mb-zeile"${z.markt ? ` data-markt="${esc(z.markt)}"` : ''}${z.t ? ` data-t="${esc(z.t)}"` : ''}><span class="mb-n">${esc(z.name)}</span>
+      <span class="mb-bahn"><i class="${z.wert >= 0 ? 'plus' : 'minus'}" style="${z.wert >= 0 ? `left:50%;width:${b}%` : `left:${50 - b}%;width:${b}%`}"></i></span>
+      <span class="mb-w ${kl(z.wert)}">${vz(z.wert, stellen)}${einheit}</span>${z.text != null ? `<span class="mb-x grau">${z.text}</span>` : ''}</div>`;
+  }).join('')}</div>`;
+}
+// Veränderung eines Landes im gewählten Zeitraum; "Monat" gibt es dort nicht fertig, deshalb aus dem Verlauf
+function landWert(l, k = mktZeit) {
+  if (k === 'monat') { const v = (l.verlauf || []).filter((x) => x != null); return v.length > 22 ? (v.at(-1) / v.at(-22) - 1) * 100 : null; }
+  return l[k];
+}
+
+// ---------- Große Ansichten ----------
+async function whyGross(el) {
+  const { d, ix } = await mktBewegung(), i = ix.index || {};
+  el.innerHTML = `<div class="mkt-kopf">${indexKnoepfe()}<b>${esc(ix.name)}</b> <span class="mono">${f(i.wert, 0)}</span> <span class="mono ${kl(i.prozent)}">${vz(i.prozent, 2)} %</span> <span class="grau">(${vz(i.punkte, 0)} Pkt., ${vz(i.sigma, 1)} σ, über Nacht ${vz(i.overnight, 2)} %, im Handel ${vz(i.intraday, 2)} %)</span></div>
+    <div class="satz mkt-fazit"><b>${esc(ix.fazit?.kategorie || '')}</b> ${esc((ix.fazit?.satz || '').replace(/^[^:]+:\s*/, ''))}</div>
+    <div class="g2"><div><div class="bp-titel">Gründe nach Gewicht</div>${(ix.gruende || []).map((g) => `<div class="mkt-grund"><div><b>${esc(g.titel)}</b><span class="mkt-gew"><i style="width:${Math.round((g.gewicht || 0) * 100)}%"></i></span></div><div class="grau">${esc(g.text || '')}</div>${(g.belege || []).map((b) => { const l = sicher(b.link); return `<div class="mkt-beleg">${l ? `<a href="${esc(l)}" target="_blank" rel="noopener">${esc(b.titel || b.text || '')}</a>` : esc(b.titel || b.text || '')}</div>`; }).join('')}</div>`).join('')}
+        <div class="bp-titel">Was es nicht war</div><div class="mkt-grund grau">${esc(ix.nicht || '–')}</div>
+        <div class="bp-titel">Mögliche Verstärker</div>${(ix.signale || []).map((s) => `<div class="mkt-grund"><b>${esc(s.titel)}</b><div class="grau">${esc(s.text || '')}</div></div>`).join('') || '<div class="mkt-grund grau">keine</div>'}</div>
+      <div><div class="bp-titel">Makro heute (σ = gemessen an den letzten Wochen)</div>${balkenListe((d.chips || []).map((c) => ({ name: c.name, wert: c.sigma, text: c.art === 'bp' ? vz(c.aenderung, 0) + ' Bp.' : vz(c.aenderung, 2) + ' %', t: c.ungewoehnlich ? 'ungewöhnlich stark' : 'im üblichen Rahmen' })), ' σ')}
+        <div class="bp-titel">Schlagzeilen zu den größten Treibern</div>${(ix.news || []).map((n) => `<div class="mkt-grund" data-markt="${esc(n.ticker)}"><b>${esc(n.ticker)}</b> <span class="grau">${vz(n.punkte, 1)} Pkt.</span>${(n.meldungen || []).slice(0, 2).map((m) => { const l = sicher(m.link); return `<div class="mkt-beleg">${l ? `<a href="${esc(l)}" target="_blank" rel="noopener">${esc(m.titel)}</a>` : esc(m.titel)}</div>`; }).join('')}</div>`).join('') || '<div class="mkt-grund grau">keine</div>'}</div></div>`;
+  knoepfeIndex(el);
+  return ix.status === 'live' ? 'live, alle 30 Min.' : 'Abschluss ' + datum(ix.handelstag);
+}
+async function beiGross(el) {
+  const { ix } = await mktBewegung(), b = ix.beitraege || {};
+  const bz = (x) => ({ name: x.ticker, wert: x.punkte, text: vz(x.prozent, 1) + ' %', markt: x.ticker, t: `${x.name} · ${x.sektor || ''} · Gewicht ${f(x.gewicht, 2)} %` });
+  el.innerHTML = `<div class="mkt-kopf">${indexKnoepfe()}<b>${esc(ix.name)}</b> <span class="grau">Summe der Beiträge ${vz(b.summe, 1)} Pkt. gegen tatsächlich ${vz(b.ist, 1)} Pkt. (Abweichung ${f(b.abweichung, 1)} %) · ${b.n} von ${b.n_gesamt} Werten · Gewichte geschätzt aus dem Börsenwert</span></div>
+    <div class="g3 mkt-g3"><div><div class="bp-titel">Einzelwerte (Punkte)</div>${balkenListe([...(b.oben || []).map(bz), { name: 'Rest', wert: b.rest, text: '' }, ...(b.unten || []).slice().reverse().map(bz)], '', 1)}</div>
+      <div><div class="bp-titel">Sektoren (Punkte, Anteil am Index)</div>${balkenListe((ix.sektoren || []).map((s) => ({ name: s.name, wert: s.punkte, text: vz(s.prozent, 1) + ' % · ' + f(s.anteil, 0) + ' %', markt: 'sek-' + s.name })), '', 1)}</div>
+      <div><div class="bp-titel">Themen (Punkte)</div>${balkenListe((ix.themen || []).map((s) => ({ name: s.name, wert: s.punkte, text: vz(s.prozent, 1) + ' %', markt: 'thm-' + s.name })), '', 1)}</div></div>`;
+  knoepfeIndex(el);
+  return 'Gewicht × Rendite';
+}
+async function thmGross(el) {
+  const d = await holen('/api/themen'), th = d.themen;
+  const t = th.find((x) => x.name === mktThema) || th.slice().sort((a, b) => (b.schnitt[mktZeit] ?? -99) - (a.schnitt[mktZeit] ?? -99))[0];
+  const werte = t.werte.filter((w) => w[mktZeit] != null).sort((a, b) => b[mktZeit] - a[mktZeit]);
+  const ref = (d.vergleich || []).map((v) => `<span class="chip">${esc(v.name)} ${vz(v[mktZeit], 1)} %</span>`).join('');
+  el.innerHTML = `<div class="mkt-kopf"><span class="mkt-tasten">${MKT_ZEITEN.map(([k, n]) => `<button data-mkt-zeit="${k}" class="${k === mktZeit ? 'an' : ''}">${n}</button>`).join('')}</span>
+      <select class="mkt-wahl">${th.map((x) => `<option ${x === t ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+      <span class="grau">Schnitt <span class="${kl(t.schnitt[mktZeit])}">${vz(t.schnitt[mktZeit], 1)} %</span> · ${werte.length} Werte</span>${ref}</div>
+    <div class="g2"><div><div class="bp-titel">${esc(t.name)}: jede Aktie, ${mktZeitName()} (Klick: Kurs-Karte)</div>${balkenListe(werte.map((w) => ({ name: w.ticker, wert: w[mktZeit], text: esc(w.name), markt: w.ticker })), ' %', 1)}</div>
+      <div><div class="bp-titel">Alle Themen, ${mktZeitName()}</div>${balkenListe(th.slice().sort((a, b) => (b.schnitt[mktZeit] ?? -99) - (a.schnitt[mktZeit] ?? -99)).map((x) => ({ name: x.name, wert: x.schnitt[mktZeit], markt: 'thm-' + x.name })), ' %', 1)}</div></div>`;
+  el.querySelectorAll('[data-mkt-zeit]').forEach((b) => { b.onclick = () => mktZeitWechseln(b.dataset.mktZeit); });
+  $('.mkt-wahl', el).onchange = (e) => { mktThema = e.target.value; try { localStorage.setItem('terminalMktThema', mktThema); } catch {} grossNeu(); };
+  el.querySelectorAll('.g2 > div:first-child .mb-zeile').forEach((z) => { z.ondblclick = z.onclick = (e) => { const w = werte.find((x) => x.ticker === z.dataset.markt); if (w) wertKarte(e, w.ticker, w.name, MKT_ZEITEN.map(([k, n]) => [n, `<span class="${kl(w[k])}">${vz(w[k], 1)} %</span>`])); }; });
+  return 'Yahoo, gleichgewichtet';
+}
+async function uaGross(el) {
+  const d = await holen('/api/aktivitaet');
+  el.innerHTML = zahlen([['Werte geprüft', d.anzahl], ['Tag', datum(d.tag)], ['Anteil des Tages', d.laufend ? f(d.anteil_tag * 100, 0) + ' %' : 'Schluss'], ['Score ab 50', d.werte.filter((x) => x.score >= 50).length]]) +
+    `<div class="g2"><div><div class="bp-titel">Volumen gegen üblich (log) und Bewegung in ATR · Größe = Score · Klick: Kurs-Karte</div><div class="pl"></div></div>
+    <div><div class="bp-titel">Die ${d.werte.length} auffälligsten</div><table><thead><tr><th>Wert</th><th>Score</th><th>Vol. ×</th><th>Bew. %</th><th>in ATR</th><th style="text-align:left">Sektor</th></tr></thead><tbody>${d.werte.map((x) => `<tr data-markt="${esc(x.ticker)}" data-t="${esc(x.name)}"><td>${esc(x.ticker)}</td><td class="z" style="background:color-mix(in srgb, var(--gewinn) ${Math.round(x.score / 100 * 45)}%, transparent)">${f(x.score, 0)}</td><td class="z">${f(x.rvol, 1)}</td><td class="z ${kl(x.bewegung)}">${vz(x.bewegung, 1)}</td><td class="z">${f(x.bewegung_atr, 1)}</td><td class="txt grau" style="text-align:left">${esc(x.sektor || '')}</td></tr>`).join('')}</tbody></table></div></div>`;
+  const karte = (x, e) => wertKarte(e, x.ticker, x.name, [['Score', f(x.score, 0)], ['Volumen', f(x.rvol, 1) + '× üblich'], ['Bewegung', `<span class="${kl(x.bewegung)}">${vz(x.bewegung, 1)} %</span>`], ['in ATR', f(x.bewegung_atr, 1)]]);
+  streuPlot($('.pl', el), d.werte.filter((x) => x.rvol > 0).map((x) => ({ x: Math.log2(x.rvol), y: x.bewegung_atr * Math.sign(x.bewegung || 1), r: 2 + x.score / 20, farbe: x.bewegung >= 0 ? css('--gewinn') : css('--verlust'), t: `${esc(x.ticker)} · ${esc(x.name)}<br>Volumen ${f(x.rvol, 1)}× · ${vz(x.bewegung, 1)} % (${f(x.bewegung_atr, 1)} ATR) · Score ${f(x.score, 0)}`, w: x })),
+    { ohneLinie: true, xName: 'Volumen gegen üblich (×, log)', yName: 'Bewegung in ATR', xFmt: (v) => f(2 ** v, 1) + '×', yFmt: (v) => vz(v, 1), klick: (p, e) => karte(p.w, e) });
+  el.querySelectorAll('tbody tr').forEach((z) => { z.ondblclick = (e) => karte(d.werte.find((x) => x.ticker === z.dataset.markt), e); });
+  return 'kein Richtungssignal';
+}
+async function brGross(el) {
+  const s = await holen('/api/gg/signale'), b = s.breite, k = s.korrelation, w = b.werte;
+  el.innerHTML = zahlen([['Über 200-T.', f(b.ueber200, 0) + ' %'], ['Über 50-T.', f(b.ueber50, 0) + ' %'], ['Gestiegen/gefallen', `${b.ad_auf}/${b.ad_ab}`], ['A/D 10 T.', f(b.ad_10, 2)], ['Netto-Hochs', vz(b.netto_hochs, 1) + ' %'], ['Korrelation 20 T.', f(k.k20, 2)]]) +
+    `<div class="g2 g2-hoch"><div><div class="bp-titel">Anteil über 50- und 200-Tage-Linie (%) mit S&amp;P 500</div><div class="pl a"></div></div><div><div class="bp-titel">Advance/Decline-Linie gegen S&amp;P 500${b.ad_divergenz ? ' · <span class="minus">' + esc(b.ad_divergenz) + '</span>' : ''}</div><div class="pl b"></div></div>
+    <div><div class="bp-titel">Neue Hochs minus Tiefs (% der Werte)</div><div class="pl c"></div></div><div><div class="bp-titel">Korrelation 20/60 Tage (hoch = alles bewegt sich gleich)</div><div class="pl d"></div></div></div>`;
+  const norm = (r) => { const v = r.filter((x) => x != null); const lo = Math.min(...v), hi = Math.max(...v); return r.map((x) => x == null ? null : (x - lo) / (hi - lo || 1) * 100); };
+  zeitPlot($('.a', el), b.daten, [{ w: w.ueber200, farbe: css('--text'), name: 'über 200' }, { w: w.ueber50, farbe: css('--feld'), name: 'über 50' }, { w: norm(w.spx), farbe: css('--grau'), name: 'S&P (skaliert)', strich: true }], { min: 0, max: 100, einheit: ' %', stellen: 0, baender: [[0, 20, css('--verlust')], [80, 100, css('--gewinn')]] });
+  zeitPlot($('.b', el), b.daten, [{ w: norm(w.ad_linie), farbe: css('--text'), name: 'A/D (skaliert)' }, { w: norm(w.spx), farbe: css('--grau'), name: 'S&P (skaliert)', strich: true }], { min: 0, max: 100, stellen: 0, achsStellen: 0 });
+  zeitPlot($('.c', el), b.daten, [{ w: w.netto_hochs, balken: true, name: 'Netto-Hochs' }], { einheit: ' %', stellen: 1 });
+  zeitPlot($('.d', el), k.daten, [{ w: k.werte.k20, farbe: css('--text'), name: '20 T.' }, { w: k.werte.k60, farbe: css('--feld'), name: '60 T.' }], { stellen: 2 });
+  return 'S&P 500 Mitglieder, Stand ' + datum(b.daten.at(-1));
+}
+async function wltGross(el) {
+  const l = (await holen('/api/karte/maerkte')).laender;
+  const sp = [['tag', 'Tag'], ['woche', 'Woche'], ['monat', 'Monat'], ['ytd', 'YTD'], ['jahr', '1 J.']];
+  const sortiert = l.slice().sort((a, b) => (landWert(b) ?? -99) - (landWert(a) ?? -99));
+  el.innerHTML = `<div class="g2"><div><div class="bp-titel">Leitindex je Land · sortiert nach ${mktZeitName()}</div><table><thead><tr><th>Land</th><th style="text-align:left">Index</th>${sp.map(([, n]) => `<th>${n}</th>`).join('')}<th>vom Hoch</th><th>Vola</th><th>Börse</th></tr></thead><tbody>${sortiert.map((x) => `<tr data-markt="land-${esc(x.land)}"><td>${esc(x.name)}</td><td class="txt grau" style="text-align:left">${esc(x.index)}</td>${sp.map(([k]) => mktZelle(landWert(x, k), k)).join('')}<td class="z grau">${vz(x.vom_hoch, 1)}</td><td class="z grau">${f(x.vola, 0)}</td><td class="z">${x.offen ? '<i class="led"></i>offen' : '<span class="grau">zu</span>'}</td></tr>`).join('')}</tbody></table></div>
+    <div><div class="bp-titel">Verlauf etwa 3 Monate, gleiche Achse je Feld (Start = 0 %)</div><div class="sm mkt-welt">${sortiert.map((x) => { const v = (x.verlauf || []).filter((q) => q != null); const r = v.map((q) => (q / v[0] - 1) * 100); return `<div data-markt="land-${esc(x.land)}" data-t="${esc(x.name)} · ${esc(x.index)} · ${vz(r.at(-1), 1)} %"><div class="k"><span>${esc(x.name)}</span><b class="${kl(r.at(-1))}">${vz(r.at(-1), 1)}</b></div><svg viewBox="0 0 100 30" preserveAspectRatio="none">${spur(r, 100, 30, r.at(-1) >= 0 ? css('--gewinn') : css('--verlust'), -25, 25)}<line x1="0" x2="100" y1="15" y2="15" stroke="#262c31" stroke-dasharray="2 2"/></svg></div>`; }).join('')}</div></div></div>`;
+  return l.length + ' Länder, Yahoo';
+}
+
+BILDSCHIRME.MKT = {
+  name: 'Markt heute',
+  reihen: '1.1fr 1fr 1fr',
+  leisteGruppe: 'makro',
+  quellen: [['Yahoo', 'Kurse, Sektor- und Themenwerte, 15 Min. verzögert'], ['Eigene Rechnung', 'Markttreiber alle 30 Min., Breite, Aktivität'], ['nasdaq.com', 'Zahlen-Termine'], ['BLS/Fed', 'Makro-Ergebnisse']],
+  async leiste(el) {
+    const [s, b] = await Promise.all([holen('/api/session'), holen('/api/bewegung').catch(() => ({}))]);
+    const chips = ['^VIX', '^TNX', 'DX-Y.NYB', 'CL=F', 'GC=F', 'BTC-USD'].map((t) => (b.chips || []).find((c) => c.ticker === t)).filter(Boolean);
+    el.style.gridTemplateColumns = `minmax(7.5rem, .8fr) repeat(${s.karten.length + chips.length}, 1fr)`;
+    el.innerHTML = `<div class="kz kz-einfach vol-wahl" data-t="Zeitraum für Sektoren, Themen und Welt"><div class="n"><span>Zeitraum</span></div><div class="tasten">${MKT_ZEITEN.map(([k, n]) => `<button data-mkt-zeit="${k}" class="${k === mktZeit ? 'an' : ''}">${n}</button>`).join('')}</div><div class="dif">Sektoren, Themen, Welt</div></div>` +
+      s.karten.map((k) => `<div class="kz" data-markt="${esc(k.ticker)}" data-t="${esc(k.name)} (${esc(k.ticker)}): ${esc(k.satz)} · Eröffnungslücke ${vz(k.luecke, 2)} %">
+        <div class="n"><span>${esc(k.name)}</span><small>${esc(k.ticker)}</small></div>
+        <div class="gross ${kl(k.tag)}">${vz(k.tag, 2)}<small>%</small></div>
+        <svg class="spur" viewBox="0 0 120 30" preserveAspectRatio="none">${spur(k.verlauf || [], 120, 30, k.tag >= 0 ? css('--gewinn') : css('--verlust'))}</svg>
+        <div class="dif">seit Eröffnung <span class="${kl(k.seit_eroeffnung)}">${vz(k.seit_eroeffnung, 2)}</span></div>
+        <div class="skala"><span>${f(k.tief, 0)}</span><div class="bahn"><b style="left:${(k.lage * 100).toFixed(0)}%"></b></div><span>${f(k.hoch, 0)}</span></div></div>`).join('') +
+      chips.map((c) => `<div class="kz" data-t="${esc(c.name)}: ${c.ungewoehnlich ? 'ungewöhnlich stark' : 'im üblichen Rahmen'} (${vz(c.sigma, 1)} σ) · Stand ${datum(c.stand)}">
+        <div class="n"><span>${esc(c.name)}</span><small>${vz(c.sigma, 1)} σ</small></div>
+        <div class="gross">${f(c.wert, c.wert > 1000 ? 0 : 2)}</div><div></div>
+        <div class="dif ${kl(c.aenderung)}">${c.art === 'bp' ? vz(c.aenderung, 0) + ' Bp.' : vz(c.aenderung, 2) + ' %'}</div>
+        <div class="skala"><span>−3σ</span><div class="bahn"><b style="left:${Math.max(0, Math.min(100, 50 + (c.sigma || 0) / 3 * 50))}%"></b></div><span>+3σ</span></div></div>`).join('');
+    el.querySelectorAll('[data-mkt-zeit]').forEach((bt) => { bt.onclick = (e) => { e.stopPropagation(); mktZeitWechseln(bt.dataset.mktZeit); }; });
+  },
+  fenster: [
+    { k: 'WHY', titel: 'Warum bewegt sich der Markt?', gruppen: ['treiber', 'makro'], s: 5, ziel: 'bewegung',
+      async laden(el) {
+        const { ix } = await mktBewegung(), i = ix.index || {};
+        el.innerHTML = `<div class="mkt-kopf">${indexKnoepfe()}<span class="mono ${kl(i.prozent)}">${vz(i.prozent, 2)} %</span><span class="grau mono">${vz(i.sigma, 1)} σ</span><span class="grau">${esc(ix.fazit?.kategorie || '')}</span></div>
+          <div class="mkt-gruende">${(ix.gruende || []).map((g) => `<div class="mkt-grund" data-t="${esc(g.text || '')}"><div><b>${esc(g.titel)}</b><span class="mkt-gew"><i style="width:${Math.round((g.gewicht || 0) * 100)}%"></i></span></div><div class="grau">${esc(g.text || '')}</div></div>`).join('') || '<div class="mkt-grund grau">Noch keine Gründe berechnet.</div>'}
+          ${ix.nicht ? `<div class="mkt-grund grau"><b class="grau">Nicht:</b> ${esc(ix.nicht)}</div>` : ''}</div>`;
+        knoepfeIndex(el);
+        return ix.status === 'live' ? 'live · ' + uhrzeit((await holen('/api/bewegung')).aktualisiert) : 'Abschluss ' + datum(ix.handelstag);
+      },
+      gross: whyGross },
+    { k: 'BEI', titel: 'Wer hat den Index bewegt?', gruppen: ['treiber', 'einzel'], s: 3, ziel: 'bewegung',
+      async laden(el) {
+        const { ix } = await mktBewegung(), b = ix.beitraege || {};
+        const bz = (x) => ({ name: x.ticker, wert: x.punkte, text: vz(x.prozent, 1) + '%', markt: x.ticker, t: `${x.name} · ${vz(x.prozent, 2)} % · Gewicht ${f(x.gewicht, 2)} %` });
+        el.innerHTML = balkenListe([...(b.oben || []).map(bz), ...(b.unten || []).slice().reverse().map(bz)], '', 1) +
+          `<div class="mkt-fuss grau">Summe ${vz(b.summe, 0)} gegen ${vz(b.ist, 0)} Pkt.${b.hinweis ? ' · <span class="minus">weicht ab</span>' : ''} · Breite ${ix.breite?.steigend ?? '–'}↑ ${ix.breite?.fallend ?? '–'}↓</div>`;
+        return esc(ix.name) + ', Punkte';
+      },
+      gross: beiGross },
+    { k: 'SEK', get titel() { return 'Sektoren, ' + mktZeitName(); }, gruppen: ['sektoren'], s: 4, ziel: 'sektoren', html: '<table></table>',
+      async laden(el) {
+        const d = await holen('/api/sektoren');
+        const zeilen = (l) => l.slice().sort((a, b) => (b[mktZeit] ?? -99) - (a[mktZeit] ?? -99)).map((x) => `<tr data-markt="sek-${esc(x.name)}" data-t="${esc(x.ticker)}"><td>${esc(x.name)} <span class="grau mono">${esc(x.ticker)}</span></td>${MKT_ZEITEN.map(([k]) => mktZelle(x[k], k)).join('')}</tr>`).join('');
+        $('table', el).innerHTML = `<thead><tr><th>Sektor</th>${MKT_ZEITEN.map(([k, n]) => `<th class="${k === mktZeit ? 'mkt-an' : ''}">${n}</th>`).join('')}</tr></thead><tbody>${zeilen(d.sektoren)}<tr class="gruppe"><td colspan="5">Branchen</td></tr>${zeilen(d.branchen || [])}</tbody>`;
+        return 'SPDR-ETFs, %';
+      } },
+    { k: 'THM', get titel() { return 'Themen, ' + mktZeitName(); }, gruppen: ['themen'], s: 4, ziel: 'themen', html: '<table></table>',
+      async laden(el) {
+        const d = await holen('/api/themen');
+        const th = d.themen.slice().sort((a, b) => (b.schnitt[mktZeit] ?? -99) - (a.schnitt[mktZeit] ?? -99));
+        $('table', el).innerHTML = `<thead><tr><th>Thema</th>${MKT_ZEITEN.map(([k, n]) => `<th class="${k === mktZeit ? 'mkt-an' : ''}">${n}</th>`).join('')}<th>bester</th><th>schwächster</th></tr></thead><tbody>` + th.map((t) => {
+          const w = t.werte.filter((x) => x[mktZeit] != null).sort((a, b) => b[mktZeit] - a[mktZeit]);
+          return `<tr data-markt="thm-${esc(t.name)}"><td>${esc(t.name)}</td>${MKT_ZEITEN.map(([k]) => mktZelle(t.schnitt[k], k)).join('')}<td class="z plus" data-t="${esc(w[0]?.name || '')}">${esc(w[0]?.ticker || '')}</td><td class="z minus" data-t="${esc(w.at(-1)?.name || '')}">${esc(w.at(-1)?.ticker || '')}</td></tr>`;
+        }).join('') + `<tr class="gruppe"><td colspan="7">${(d.vergleich || []).map((v) => `${esc(v.name)} ${vz(v[mktZeit], 1)} %`).join(' · ')}</td></tr></tbody>`;
+        el.querySelectorAll('tr[data-markt^="thm-"]').forEach((z) => { z.ondblclick = () => { mktThema = z.dataset.markt.slice(4); grossOeffnen(BILDSCHIRME.MKT.fenster.findIndex((x) => x.k === 'THM')); }; });
+        return 'gleichgewichtet · Doppelklick: Aktien';
+      },
+      gross: thmGross },
+    { k: 'UA', titel: 'Ungewöhnliche Aktivität', gruppen: ['einzel'], s: 4, ziel: 'tafel', html: '<table></table>',
+      async laden(el) {
+        const d = await holen('/api/aktivitaet');
+        $('table', el).innerHTML = `<thead><tr><th>Wert</th><th>Score</th><th data-t="Volumen gegen den Median der letzten 20 Tage, zur Uhrzeit angepasst">Vol. ×</th><th>Bew. %</th><th data-t="Bewegung geteilt durch die durchschnittliche Tagesspanne (ATR 14)">ATR</th></tr></thead><tbody>` +
+          d.werte.map((x) => `<tr data-markt="${esc(x.ticker)}" data-t="${esc(x.name)} · ${esc(x.sektor || '')} · Doppelklick: Kurs-Karte"><td>${esc(x.ticker)} <span class="grau">${esc((x.name || '').slice(0, 18))}</span></td><td class="z" style="background:color-mix(in srgb, var(--gewinn) ${Math.round(x.score / 100 * 45)}%, transparent)">${f(x.score, 0)}</td><td class="z">${f(x.rvol, 1)}</td><td class="z ${kl(x.bewegung)}">${vz(x.bewegung, 1)}</td><td class="z grau">${f(x.bewegung_atr, 1)}</td></tr>`).join('') + '</tbody>';
+        el.querySelectorAll('tbody tr').forEach((z) => { z.ondblclick = (e) => { const x = d.werte.find((q) => q.ticker === z.dataset.markt); wertKarte(e, x.ticker, x.name, [['Score', f(x.score, 0)], ['Volumen', f(x.rvol, 1) + '×'], ['Bewegung', `<span class="${kl(x.bewegung)}">${vz(x.bewegung, 1)} %</span>`], ['in ATR', f(x.bewegung_atr, 1)]]); }; });
+        return d.anzahl + ' Werte' + (d.laufend ? ` · ${f(d.anteil_tag * 100, 0)} % des Tages` : '');
+      },
+      gross: uaGross },
+    { k: 'BR', titel: 'Marktbreite S&amp;P 500', gruppen: ['breite', 'treiber'], s: 4, ziel: 'signale',
+      async laden(el) {
+        const b = (await holen('/api/gg/signale')).breite, w = b.werte;
+        el.innerHTML = zahlen([['Über 200-T.', f(b.ueber200, 0) + '%'], ['Über 50-T.', f(b.ueber50, 0) + '%'], ['Heute ↑/↓', `${b.ad_auf}/${b.ad_ab}`], ['Netto-Hochs', vz(b.netto_hochs, 1) + '%']]) +
+          legende([['über 200-T.', css('--text')], ['über 50-T.', css('--feld')]]) + '<svg class="voll"></svg>';
+        linien($('svg', el), [{ w: w.ueber200, farbe: css('--text'), name: '200' }, { w: w.ueber50, farbe: css('--feld'), name: '50' }], b.daten.map(datum), { min: 0, max: 100, stellen: 0 });
+        return b.ad_divergenz ? 'Divergenz!' : '1 Jahr';
+      },
+      gross: brGross },
+    { k: 'WLT', get titel() { return 'Welt, ' + mktZeitName(); }, gruppen: ['welt'], s: 3, ziel: 'weltkarte', html: '<table></table>',
+      async laden(el) {
+        const l = (await holen('/api/karte/maerkte')).laender;
+        const regionen = [...new Set(l.map((x) => x.weltregion))];
+        $('table', el).innerHTML = `<thead><tr><th>Land</th><th class="mkt-an">${mktZeitName()}</th><th>YTD</th></tr></thead><tbody>` + regionen.map((r) => `<tr class="gruppe"><td colspan="3">${esc(r)}</td></tr>` +
+          l.filter((x) => x.weltregion === r).sort((a, b) => (landWert(b) ?? -99) - (landWert(a) ?? -99)).map((x) => `<tr data-markt="land-${esc(x.land)}" data-t="${esc(x.index)} ${f(x.wert, 0)} · ${x.offen ? 'offen' : 'zu'}${x.wechsel ? `, ${esc(x.wechsel.art)} in ${x.wechsel.minuten} Min.` : ''} · Ortszeit ${esc(x.ortszeit)}"><td>${x.offen ? '<i class="led"></i>' : ''}${esc(x.name)}</td>${mktZelle(landWert(x))}${mktZelle(x.ytd, 'ytd')}</tr>`).join('')).join('') + '</tbody>';
+        return 'Leitindizes, ● offen';
+      },
+      gross: wltGross },
+    { k: 'TRM', titel: 'Termine: heute und als Nächstes', gruppen: ['termine', 'treiber'], s: 3, ziel: 'kalender',
+      async laden(el) {
+        const [b, m, e] = await Promise.all([holen('/api/bewegung').catch(() => ({})), holen('/api/makro').catch(() => ({})), holen('/api/earnings/markt').catch(() => ({}))]);
+        const ix = (b.indizes || []).find((x) => x.id === 'sp500') || {}, heute = new Date().toISOString().slice(0, 10);
+        const tag = (d) => d === heute ? 'heute' : new Date(d + 'T12:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
+        const makro = (m.termine || []).filter((x) => x.datum >= heute).slice(0, 6);
+        const ern = (e.termine || []).filter((x) => x.datum >= heute).sort((a, c) => a.datum.localeCompare(c.datum) || (c.boersenwert ?? 0) - (a.boersenwert ?? 0)).slice(0, 8);
+        const heuteZ = ix.termine?.earnings || [];
+        el.innerHTML = `<table class="liste"><tbody>
+          ${heuteZ.length ? `<tr class="gruppe"><td colspan="3">Zahlen gemeldet (S&amp;P 500)</td></tr>` + heuteZ.map((x) => `<tr data-markt="${esc(x.ticker)}" data-t="${esc(x.name)} · EPS ${f(x.ist, 2)} gegen ${f(x.erwartet, 2)} · Umsatz ${vz(x.umsatz_ueberraschung, 1)} %"><td class="z grau">${esc(x.zeit || '')}</td><td class="txt"><b>${esc(x.ticker)}</b> EPS <span class="${kl(x.ueberraschung)}">${vz(x.ueberraschung, 1)} %</span></td><td class="z ${kl(x.prozent)}">${vz(x.prozent, 1)}%</td></tr>`).join('') : ''}
+          <tr class="gruppe"><td colspan="3">Makro</td></tr>${makro.map((x) => `<tr data-t="${esc(x.tatsaechlich ? 'Ergebnis: ' + x.tatsaechlich : x.erwartung ? 'Erwartung: ' + x.erwartung : 'Wichtigkeit ' + (x.wichtigkeit || ''))}"><td class="z grau">${tag(x.datum)} ${esc(x.uhrzeit || '')}</td><td class="txt">${x.wichtigkeit === 'hoch' ? '<i class="led"></i>' : ''}${esc(x.name)}</td><td class="z grau">${esc(x.tatsaechlich ? '✓' : '')}</td></tr>`).join('') || '<tr><td colspan="3" class="grau">nichts eingetragen</td></tr>'}
+          <tr class="gruppe"><td colspan="3">Zahlen großer Firmen</td></tr>${ern.map((x) => `<tr data-markt="${esc(x.ticker)}" data-t="${esc(x.name)} · Börsenwert ${f((x.boersenwert || 0) / 1e9, 0)} Mrd. $${x.eps != null ? ' · EPS erwartet ' + f(x.eps, 2) : ''}"><td class="z grau">${tag(x.datum)}</td><td class="txt">${x.eigen ? '<span class="chip mein">mein</span> ' : ''}<b>${esc(x.ticker)}</b> <span class="grau">${esc((x.name || '').replace(/,? Inc\.?|,? Corp(oration)?\.?|,? Ltd\.?| Limited/g, ''))}</span></td><td class="z grau">${esc(x.sitzung || '')}</td></tr>`).join('') || '<tr><td colspan="3" class="grau">keine in den nächsten Tagen</td></tr>'}
+        </tbody></table>`;
+        return 'ab 20 Mrd. $';
+      } },
+  ],
+};
+// Cross-Asset und Markt-Regime gibt es schon auf POSI bzw. VOL: hier dieselben Fenster
+{
+  const xa = BILDSCHIRME.POSI.fenster.find((x) => x.k === 'XA'), reg = BILDSCHIRME.VOL.fenster.find((x) => x.k === 'REG');
+  BILDSCHIRME.MKT.fenster.splice(6, 0, { ...xa, s: 4, gruppen: ['makro'] });
+  if (reg) BILDSCHIRME.MKT.fenster.push({ ...reg, s: 2, gruppen: ['breite', 'makro'] });
+  // MKT als ersten Bildschirm im Register
+  const alt = { ...BILDSCHIRME }; for (const k of Object.keys(BILDSCHIRME)) delete BILDSCHIRME[k];
+  Object.assign(BILDSCHIRME, { MKT: alt.MKT }, Object.fromEntries(Object.entries(alt).filter(([k]) => k !== 'MKT')));
+}
+
+// =====================================================================
+// Bildschirme LIVE und FLOW (K24): Live-Daten in die Tiefe
+// LIVE = ein Wert im Minutentakt (alle 5 s neu), FLOW = Innenleben des ganzen Markts (S&P 500 jede Minute) und
+// echter Bitcoin-Orderflow. Delta bei Aktien = Schätzung aus der Minutenkerze, bei Bitcoin echt.
+// =====================================================================
+let liveTicker = merk('terminalLive', 'SPY');
+let liveListe = (() => { try { return JSON.parse(localStorage.getItem('terminalLiveListe')) || ['SPY', 'QQQ', 'IWM']; } catch { return ['SPY', 'QQQ', 'IWM']; } })();
+let liveFenster = merk('terminalLiveFenster', 'tag');   // Chart: ganzer Tag oder letzte 60 Minuten
+let liveMarke = null;                                    // im Chart hervorgehobene Minute (Unix-Sekunden)
+let flowBei = merk('terminalFlowBei', '15');
+const liveUrl = () => '/api/live/fokus?ticker=' + encodeURIComponent(liveTicker);
+// Vergleichswerte für „gegen den Markt“: S&P 500 und Nasdaq 100, bei Index-ETFs die jeweils anderen
+const liveBezuege = () => liveTicker === 'SPY' ? ['QQQ', 'IWM'] : liveTicker === 'QQQ' ? ['SPY', 'IWM'] : ['SPY', 'QQQ'];
+const MARKT_URL = '/api/live/markt', KRYPTO_URL = '/api/live/krypto';
+function liveWechseln(t) {
+  t = String(t || '').toUpperCase().trim(); if (!t) return;
+  liveTicker = t; liveMarke = null;
+  liveListe = [t, ...liveListe.filter((x) => x !== t)].slice(0, 10);
+  try { localStorage.setItem('terminalLive', t); localStorage.setItem('terminalLiveListe', JSON.stringify(liveListe)); } catch {}
+  grossSchliessen(); bildLaden(true);
+}
+// Minute des Tages in New York → Uhrzeit hier
+function nyVersatz() {
+  const jetzt = new Date();
+  const ny = new Date(jetzt.toLocaleString('en-US', { timeZone: 'America/New_York' }));
+  const hier = new Date(jetzt.toLocaleString('en-US'));
+  return Math.round((hier - ny) / 60000);
+}
+const nyZeit = (m) => { const x = ((m + nyVersatz()) % 1440 + 1440) % 1440; return String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0'); };
+const mio = (x) => x == null ? '–' : Math.abs(x) >= 1e9 ? f(x / 1e9, 2) + ' Mrd.' : Math.abs(x) >= 1e6 ? f(x / 1e6, 1) + ' Mio.' : Math.abs(x) >= 1e3 ? f(x / 1e3, 0) + ' Tsd.' : f(x, 0);
+const mioV = (x) => (x > 0 ? '+' : x < 0 ? '−' : '') + mio(Math.abs(x));
+const sigZelle = (s) => s == null ? '<td class="z grau">–</td>' : `<td class="z" style="background:${zellFarbe(s, 4)}">${vz(s, 1)}σ</td>`;
+
+// Was gerade passiert, in kurzen Sätzen (feste Regeln, keine Vorhersage)
+function liveLage(d) {
+  const k = d.kerzen || [], p = d.preis, aus = [];
+  // 23/5-Handel: was außerhalb des Kernhandels passiert
+  const ext = [];
+  if (d.kurs_aus && d.kurs_aus !== 'offen' && p) {
+    const bez = d.schluss || d.vortag, nm = d.kurs_aus_name || '';
+    if (bez) ext.push([`${nm}: ${vz((p / bez - 1) * 100, 2)} % gegen ${d.schluss ? 'den heutigen Schluss' : 'den letzten Schluss'} (${f(bez, 2)})`, Math.sign(p - bez)]);
+  }
+  if (ext.length && !d.erw_volumen) ext.push(['außerhalb des Kernhandels liefert Yahoo nur Kurse, kein Volumen (Delta und „üblich“ nur 9:30–16:00)', 0]);
+  if (d.nacht?.n) ext.push([`Overnight (21–4 Uhr NY): Spanne ${f(d.nacht.tief, 2)}–${f(d.nacht.hoch, 2)}, Volumen ${mio(d.nacht.volumen)}`, 0]);
+  if (d.vorboerse?.hoch && !k.length) ext.push([`vorbörslich: Spanne ${f(d.vorboerse.tief, 2)}–${f(d.vorboerse.hoch, 2)}`, 0]);
+  if (!k.length) return ext.length ? ext.concat([[`Kernhandel noch nicht begonnen (jetzt: ${d.sitzung_name || '–'})`, 0]]) : [[`Noch kein Handel in diesem Handelstag (jetzt: ${d.sitzung_name || '–'})`, 0]];
+  aus.push(...ext);
+  if (d.vwap) {
+    let seit = null; const ueber = p >= d.vwap;
+    for (let i = k.length - 1; i >= 0; i--) { if ((k[i].c >= k[i].vwap) !== ueber) break; seit = k[i]; }
+    aus.push([`${ueber ? 'über' : 'unter'} dem VWAP${seit ? ' seit ' + uhrzeit(seit.t * 1000) : ''} (${vz(d.abstand_vwap_sd, 1)} σ)`, ueber ? 1 : -1]);
+  }
+  const er = d.eroeffnung;
+  if (er.fertig && er.hoch) {
+    const raus = k.find((x) => x.m >= 600 && (x.c > er.hoch || x.c < er.tief));
+    aus.push(p > er.hoch ? [`Eröffnungsspanne nach oben verlassen${raus ? ' um ' + uhrzeit(raus.t * 1000) : ''}`, 1] : p < er.tief ? [`Eröffnungsspanne nach unten verlassen${raus ? ' um ' + uhrzeit(raus.t * 1000) : ''}`, -1] : [`innerhalb der Eröffnungsspanne ${f(er.tief, 2)}–${f(er.hoch, 2)}`, 0]);
+  } else aus.push(['Eröffnungsspanne (30 Min.) läuft noch', 0]);
+  if (d.profil?.poc) aus.push([p > d.profil.vah ? 'über der Value Area (Preis über dem meisten Handel)' : p < d.profil.val ? 'unter der Value Area' : 'in der Value Area (dort lief 70 % des Volumens)', p > d.profil.vah ? 1 : p < d.profil.val ? -1 : 0]);
+  if (d.vortag) aus.push([p >= d.vortag ? 'über dem Vortagesschluss' : 'unter dem Vortagesschluss', p >= d.vortag ? 1 : -1]);
+  const dq = d.volumen ? d.delta / d.volumen * 100 : null;
+  if (dq != null) aus.push([`Delta heute ${vz(dq, 0)} % des Volumens: ${Math.abs(dq) < 5 ? 'ausgeglichen' : dq > 0 ? 'Käufer bestimmen' : 'Verkäufer bestimmen'}`, Math.abs(dq) < 5 ? 0 : Math.sign(dq)]);
+  if (d.volumen_15) { const q = d.delta_15 / d.volumen_15 * 100; const pr = k.length > 15 ? (p / k[k.length - 16].c - 1) * 100 : null;
+    if (pr != null && Math.abs(q) > 10 && Math.sign(q) !== Math.sign(pr) && Math.abs(pr) > 0.05) aus.push([`Divergenz 15 Min.: Kurs ${vz(pr, 2)} %, Delta ${vz(q, 0)} %`, 0, true]); }
+  if (d.rvol_tag) aus.push([`Volumen ${f(d.rvol_tag, 2)}× üblich bis jetzt`, 0]);
+  return aus;
+}
+
+// Live-Chart: 1-Minuten-Kerzen, VWAP mit 1/2-σ-Bändern, Vortag, Eröffnungsspanne, POC/Value Area, Volumen nach Delta,
+// kumuliertes Delta. Feste Zeitachse 9:30–16:00 (oder letzte 60 Minuten), damit nichts springt.
+function liveChart(box, d, gross) {
+  const W = box.clientWidth, H = box.clientHeight;
+  if (W < 60 || H < 60) return;
+  // Kernhandel (9:30–16:00), 23 Std. (Overnight ab 21:00 bis Nachbörse 20:00) oder letzte 60 Minuten über alle Sitzungen
+  const kern = d.kerzen || [];
+  const alleK = [...(d.erweitert || []).map((x) => ({ ...x, ext: true })), ...kern.map((x) => ({ ...x, s: 'offen' }))].sort((p, q) => p.t - q.t);
+  let modus = liveFenster === 'tag' && !kern.length ? 'erw' : liveFenster;
+  let k, P, m0, m1, zeitText, ticks;
+  if (modus === 'tag') { k = kern; P = (x) => x.m; m0 = 570; m1 = 960; zeitText = nyZeit; ticks = (p) => p % 30 === 0; }
+  else if (modus === 'erw') { k = alleK; P = (x) => (x.m - 1260 + 1440) % 1440; m0 = 0; m1 = 1380; zeitText = (p) => nyZeit((p + 1260) % 1440); ticks = (p) => p % (W < 700 ? 180 : 120) === 0; }
+  else {
+    const t0 = alleK.length ? alleK.at(-1).t - 59 * 60 : 0;
+    k = alleK.filter((x) => x.t >= t0); P = (x) => Math.round((x.t - t0) / 60); m0 = 0; m1 = 60;
+    zeitText = (p) => uhrzeit((t0 + p * 60) * 1000); ticks = (p) => (Math.round(t0 / 60) + p) % 10 === 0;
+  }
+  if (!k.length) { box.innerHTML = `<div class="laedt" style="animation:none">Noch kein Handel in diesem Handelstag${d.sitzung_name ? ' (jetzt: ' + esc(d.sitzung_name) + ')' : ''}.</div>`; return; }
+  const kv = k.filter((x) => x.vwap != null);
+  const L = 6, R = 58, O = 6, hP = Math.round(H * (gross ? 0.62 : 0.6)), hV = Math.round(H * 0.17), hD = H - hP - hV - 18;
+  const lv = [[d.vortag, 'Vortag', css('--grau')], [d.eroeffnung.fertig ? d.eroeffnung.hoch : null, 'ER hoch', '#d8c06a'], [d.eroeffnung.fertig ? d.eroeffnung.tief : null, 'ER tief', '#d8c06a'], [d.profil?.poc, 'POC', css('--feld')]];
+  // Ganzer Tag: Bänder und nahe Marken gehören in den Ausschnitt; letzte 60 Minuten: nur Kerzen und VWAP, damit nichts gestaucht wird
+  const eng = modus === '60';
+  const preise = k.flatMap((x) => [x.h, x.l]).concat(eng ? kv.map((x) => x.vwap) : kv.flatMap((x) => [x.vwap + 2 * x.sd, x.vwap - 2 * x.sd]));
+  let lo = Math.min(...preise), hi = Math.max(...preise);
+  if (!eng) for (const [v] of lv) if (v && v > lo - (hi - lo) * .3 && v < hi + (hi - lo) * .3) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const pad = (hi - lo) * .04 || 1; lo -= pad; hi += pad;
+  const X = (m) => L + (m - m0 + .5) / (m1 - m0) * (W - L - R), Y = (p) => O + (1 - (p - lo) / (hi - lo)) * (hP - O);
+  const XK = (x) => X(P(x));
+  const bw = Math.max(1, (W - L - R) / (m1 - m0) * .7);
+  let s = '';
+  // Sitzungen im 23-Std.-Chart als ruhige Flächen mit Namen
+  if (modus === 'erw') for (const [a, z, n, hell] of [[0, 420, 'Overnight', .035], [420, 750, 'vorbörslich', .018], [750, 1140, 'Kernhandel', 0], [1140, 1380, 'nachbörslich', .018]]) {
+    if (hell) s += `<rect x="${X(a) - .5}" width="${X(z) - X(a)}" y="${O}" height="${H - O - 14}" fill="#ffffff" opacity="${hell}"/>`;
+    s += `<text x="${X(a) + 4}" y="${O + 10}" class="at" style="fill:#7d8a90;font-size:9.5px">${n}</text>`;
+  }
+  for (const v of schritte(lo, hi, Math.max(3, Math.floor(hP / 45)))) s += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#141a1e"/><text x="${W - R + 4}" y="${Y(v) + 3}" class="at">${f(v, v > 999 ? 0 : 2)}</text>`;
+  for (let m = m0; m <= m1; m++) if (ticks(m)) s += `<line x1="${X(m) - .5}" x2="${X(m) - .5}" y1="${O}" y2="${H - 14}" stroke="#141a1e"/><text x="${X(m)}" y="${H - 3}" text-anchor="middle" class="at">${zeitText(m)}</text>`;
+  const clip = 'lv' + Math.random().toString(36).slice(2, 7);
+  s += `<defs><clipPath id="${clip}"><rect x="0" y="${O}" width="${W - R}" height="${hP - O}"/></clipPath></defs><g clip-path="url(#${clip})">`;
+  // Value Area als Fläche, VWAP-Bänder (nur Kernhandel)
+  if (d.profil?.vah) s += `<rect x="${modus === 'erw' ? X(750) : L}" width="${modus === 'erw' ? X(1140) - X(750) : W - L - R}" y="${Y(d.profil.vah)}" height="${Math.max(0, Y(d.profil.val) - Y(d.profil.vah))}" fill="${css('--feld')}" opacity=".05"/>`;
+  if (kv.length) {
+    const band = (a) => kv.map((x, i) => (i ? 'L' : 'M') + XK(x).toFixed(1) + ' ' + Y(x.vwap + a * x.sd).toFixed(1)).join('');
+    const flaeche = (a) => band(a) + kv.slice().reverse().map((x) => 'L' + XK(x).toFixed(1) + ' ' + Y(x.vwap - a * x.sd).toFixed(1)).join('') + 'Z';
+    s += `<path d="${flaeche(2)}" fill="#7fb8ff" opacity=".04"/><path d="${flaeche(1)}" fill="#7fb8ff" opacity=".06"/><path d="${band(0)}" fill="none" stroke="#7fb8ff" stroke-width="1.3"/>`;
+  }
+  for (const [v, t, farbe] of lv) if (v && v >= lo && v <= hi) s += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${farbe}" stroke-dasharray="4 3" opacity=".7"/><text x="${W - R - 3}" y="${Y(v) - 3}" text-anchor="end" class="at" style="fill:${farbe}">${t} ${f(v, 2)}</text>`;
+  // Kerzen (außerhalb des Kernhandels blasser)
+  for (const x of k) {
+    const farbe = x.c >= x.o ? css('--gewinn') : css('--verlust');
+    s += `<g${x.ext ? ' opacity=".55"' : ''}><line x1="${XK(x)}" x2="${XK(x)}" y1="${Y(x.h)}" y2="${Y(x.l)}" stroke="${farbe}"/><rect x="${XK(x) - bw / 2}" width="${bw}" y="${Y(Math.max(x.o, x.c))}" height="${Math.max(1, Math.abs(Y(x.o) - Y(x.c)))}" fill="${farbe}"/></g>`;
+  }
+  // Ausreißer-Minuten markieren
+  for (const a of d.ausreisser || []) if (P(a) >= m0 && P(a) <= m1) s += `<circle cx="${XK(a)}" cy="${Y(a.h) - 6}" r="2.5" fill="#d8c06a" data-t="Minute ${uhrzeit(a.t * 1000)}: Volumen ${f(a.rvol, 1)}× üblich"/>`;
+  if (liveMarke) { const x = k.find((q) => q.t === liveMarke); if (x) s += `<rect x="${XK(x) - bw}" width="${bw * 2}" y="${O}" height="${H - O - 14}" fill="none" stroke="${css('--text')}" stroke-dasharray="2 2"/>`; }
+  s += '</g>';
+  const p = d.preis;
+  if (p && p >= lo && p <= hi) s += `<line x1="${L}" x2="${W - R}" y1="${Y(p)}" y2="${Y(p)}" stroke="${css('--text')}" stroke-width=".6" opacity=".5"/><rect x="${W - R}" y="${Y(p) - 7}" width="${R}" height="14" fill="${css('--text')}"/><text x="${W - R + 4}" y="${Y(p) + 3.5}" class="at" style="fill:#000">${f(p, p > 999 ? 1 : 2)}</text>`;
+  // Volumen: Höhe = Volumen, Farbe = Anteil Käufer/Verkäufer; Linie = üblich zur Uhrzeit
+  const y0V = hP + 4, vs = (kv.length ? kv : k).map((x) => Math.max(x.v, x.ueblich || 0)).sort((p, q) => p - q), vmax = Math.max(1, (vs[Math.floor(vs.length * .95)] || 1) * 1.25);   // Eröffnungsminute würde sonst alles plattdrücken
+  s += `<text x="${L + 2}" y="${y0V + 9}" class="at">Volumen · Linie = üblich</text>`;
+  for (const x of k) {
+    if (x.ext && (!d.erw_volumen || x.m === 960)) continue;   // Yahoo meldet außerhalb des Kernhandels meist kein Volumen
+    const h = Math.min(1, x.v / vmax) * (hV - 4), anteil = x.v ? x.delta / x.v : 0;
+    s += `<rect x="${XK(x) - bw / 2}" width="${bw}" y="${y0V + hV - h}" height="${h}" fill="${anteil >= 0 ? css('--gewinn') : css('--verlust')}" opacity="${0.25 + Math.abs(anteil) * .65}"/>`;
+  }
+  s += `<path d="${kv.filter((x) => x.ueblich).map((x, i) => (i ? 'L' : 'M') + XK(x).toFixed(1) + ' ' + (y0V + hV - Math.min(1, x.ueblich / vmax) * (hV - 4)).toFixed(1)).join('')}" fill="none" stroke="${css('--grau')}" stroke-width=".8"/>`;
+  // Kumuliertes Delta
+  const y0D = hP + hV + 6, cd = kv.length ? kv.map((x) => x.cum_delta) : [0], dlo = Math.min(0, ...cd), dhi = Math.max(0, ...cd);
+  const YD = (v) => y0D + (1 - (v - dlo) / ((dhi - dlo) || 1)) * (hD - 4);
+  s += `<line x1="${L}" x2="${W - R}" y1="${YD(0)}" y2="${YD(0)}" stroke="#2a3036"/><text x="${L + 2}" y="${y0D + 9}" class="at">kumuliertes Delta (Schätzung) ${mioV(cd.at(-1))}</text>`;
+  s += `<path d="${kv.map((x, i) => (i ? 'L' : 'M') + XK(x).toFixed(1) + ' ' + YD(x.cum_delta).toFixed(1)).join('')}" fill="none" stroke="${cd.at(-1) >= 0 ? css('--gewinn') : css('--verlust')}" stroke-width="1.2"/>`;
+  box.innerHTML = `<svg width="${W}" height="${H}" class="live-svg">${s}<line class="fk" x1="0" x2="0" y1="${O}" y2="${H - 14}" stroke="${css('--grau')}" stroke-width=".6" style="display:none"/></svg>`;
+  const svg = box.firstChild, fk = $('.fk', svg);
+  svg.onmousemove = (e) => {
+    const r = svg.getBoundingClientRect(), m = Math.round(m0 - .5 + (e.clientX - r.left - L) / (W - L - R) * (m1 - m0));
+    const x = k.find((q) => P(q) === m); if (!x) { tip.style.display = 'none'; fk.style.display = 'none'; return; }
+    fk.setAttribute('x1', X(m)); fk.setAttribute('x2', X(m)); fk.style.display = '';
+    zeig(e, `<b>${uhrzeit(x.t * 1000)}</b>${x.ext ? ' · ' + esc({ nacht: 'Overnight', vor: 'vorbörslich', nach: 'nachbörslich' }[x.s] || '') : ''} · O ${f(x.o, 2)} H ${f(x.h, 2)} T ${f(x.l, 2)} S ${f(x.c, 2)}<br>Volumen ${mio(x.v)}${x.rvol != null ? ` (${f(x.rvol, 1)}× üblich)` : ''} · Delta ${mioV(x.delta)}${x.cum_delta != null ? ' · kumuliert ' + mioV(x.cum_delta) : ''}${x.vwap != null ? `<br>VWAP ${f(x.vwap, 2)} · Kurs ${vz((x.c - x.vwap) / (x.sd || 1), 1)} σ vom VWAP` : ''}`);
+  };
+  svg.onmouseleave = () => { tip.style.display = 'none'; fk.style.display = 'none'; };
+}
+
+// Kompaktes Zeit-Diagramm in echten Pixeln für kleine Fenster: mehrere Felder untereinander mit
+// gemeinsamer Zeitachse, Werte rechts an der Achse, Bezugslinien mit Beschriftung, Schild mit dem
+// letzten Wert, Fadenkreuz mit Tooltip. Reihen: { w, farbe, breite, strich, art: 'linie'|'balken'|'flaeche',
+// farbeFn(v,i), ende: true|Text }. Feld: { reihen, h, titel, fmt, null, sym, min, max, ref: [{ y, text, farbe }] }.
+function kurve(box, cfg) {
+  box.classList.add('pl');
+  const malen = () => {
+    const W = box.clientWidth, H = box.clientHeight; if (W < 60 || H < 40) return;
+    const n = cfg.n, L = 4, R = cfg.rechts ?? 50, U = cfg.zeit ? 15 : 3, O = 3, LU = 7;
+    const felder = cfg.felder, summe = felder.reduce((a, p) => a + (p.h || 1), 0);
+    const innen = H - O - U - LU * (felder.length - 1);
+    const X = (i) => L + (n > 1 ? i / (n - 1) : .5) * (W - L - R), bw = Math.max(1, (W - L - R) / Math.max(1, n));
+    const id = 'k' + Math.random().toString(36).slice(2, 8);
+    let y0 = O, g = '', defs = '', schilder = [];
+    felder.forEach((p, fi) => {
+      const ph = innen * (p.h || 1) / summe, alle = [];
+      for (const r of p.reihen) for (const v of r.w) if (v != null && isFinite(v)) alle.push(v);
+      for (const rf of p.ref || []) if (rf.mit) alle.push(rf.y);
+      let lo = p.min ?? (alle.length ? Math.min(...alle) : 0), hi = p.max ?? (alle.length ? Math.max(...alle) : 1);
+      if (p.null || p.reihen.some((r) => r.art === 'balken' || r.art === 'flaeche')) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+      if (p.sym) { const m = Math.max(Math.abs(lo), Math.abs(hi)); lo = -m; hi = m; }
+      if (!(hi > lo)) { hi = lo + 1; lo -= 1; }
+      const pad = (hi - lo) * .07; if (p.min == null) lo -= pad; if (p.max == null) hi += pad;
+      const Y = (v) => y0 + (1 - (v - lo) / (hi - lo)) * ph, fmt = p.fmt || ((q) => f(q, 1));
+      defs += `<clipPath id="${id}${fi}"><rect x="${L}" y="${y0}" width="${W - L - R}" height="${ph}"/></clipPath>`;
+      const yt = schritte(lo, hi, Math.max(2, Math.min(5, Math.floor(ph / 26))));
+      g += yt.map((v) => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="gl"/><text x="${W - R + 5}" y="${Y(v) + 3.5}" class="at">${fmt(v)}</text>`).join('');
+      if (lo < 0 && hi > 0) g += `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="#3a454b"/>`;
+      g += `<g clip-path="url(#${id}${fi})">`;
+      for (const rf of p.ref || []) if (rf.y > lo && rf.y < hi) g += `<line x1="${L}" x2="${W - R}" y1="${Y(rf.y)}" y2="${Y(rf.y)}" stroke="${rf.farbe || '#d8c06a'}" stroke-dasharray="3 3" opacity=".7"/>${rf.text ? `<text x="${L + 3}" y="${Y(rf.y) - 3}" class="at" style="fill:${rf.farbe || '#d8c06a'};font-size:9.5px">${rf.text}</text>` : ''}`;
+      for (const r of p.reihen) {
+        const farbe = r.farbe || css('--text');
+        if (r.art === 'balken') {
+          r.w.forEach((v, i) => { if (v == null) return; const a = Y(Math.max(0, v)), b = Y(Math.min(0, v)); g += `<rect x="${X(i) - bw / 2 + .5}" width="${Math.max(.8, bw - 1)}" y="${a}" height="${Math.max(.8, b - a)}" fill="${r.farbeFn ? r.farbeFn(v, i) : v >= 0 ? css('--gewinn') : css('--verlust')}" ${r.deck ? `opacity="${r.deck(v, i)}"` : ''}/>`; });
+          continue;
+        }
+        const d = r.w.map((v, i) => v == null ? '' : `${i && r.w[i - 1] != null ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join('');
+        if (r.art === 'flaeche') {
+          const erst = r.w.findIndex((v) => v != null), letzt = r.w.length - 1 - [...r.w].reverse().findIndex((v) => v != null);
+          const zu = `${d}L${X(letzt)} ${Y(0)}L${X(erst)} ${Y(0)}Z`, y00 = Y(0);
+          defs += `<clipPath id="${id}${fi}o"><rect x="0" y="0" width="${W}" height="${y00}"/></clipPath><clipPath id="${id}${fi}u"><rect x="0" y="${y00}" width="${W}" height="${H}"/></clipPath>`;
+          g += `<path d="${zu}" fill="${css('--gewinn')}" opacity=".22" clip-path="url(#${id}${fi}o)"/><path d="${zu}" fill="${css('--verlust')}" opacity=".22" clip-path="url(#${id}${fi}u)"/>`;
+          g += `<path d="${d}" fill="none" stroke="${css('--gewinn')}" stroke-width="1.2" clip-path="url(#${id}${fi}o)"/><path d="${d}" fill="none" stroke="${css('--verlust')}" stroke-width="1.2" clip-path="url(#${id}${fi}u)"/>`;
+        } else g += `<path d="${d}" fill="none" stroke="${farbe}" stroke-width="${r.breite || 1.2}" ${r.strich ? 'stroke-dasharray="4 3"' : ''}/>`;
+        if (r.ende) {
+          const li = r.w.length - 1 - [...r.w].reverse().findIndex((v) => v != null), v = r.w[li];
+          if (v != null) { const fb = r.art === 'flaeche' ? (v >= 0 ? css('--gewinn') : css('--verlust')) : farbe; g += `<circle cx="${X(li)}" cy="${Y(v)}" r="2.2" fill="${fb}"/>`; schilder.push({ y: Y(v), text: r.ende === true ? fmt(v) : r.ende, farbe: fb, lo: y0, hi: y0 + ph }); }
+        }
+      }
+      g += '</g>';
+      if (p.titel) g += `<text x="${L + 3}" y="${y0 + 10}" class="an" style="font-size:10px">${p.titel}</text>`;
+      y0 += ph + LU;
+    });
+    // Schilder mit dem letzten Wert rechts an der Achse (überlappende auseinanderschieben)
+    schilder.sort((a, b) => a.y - b.y).forEach((s, i, a) => { if (i && s.y - a[i - 1].y < 13) s.y = a[i - 1].y + 13; s.y = Math.max(s.lo + 6, Math.min(s.hi - 6, s.y)); });
+    g += schilder.map((s) => `<rect x="${W - R + 1}" y="${s.y - 6.5}" width="${R - 2}" height="13" rx="2" fill="${s.farbe}"/><text x="${W - R + 4}" y="${s.y + 3.5}" class="at" style="fill:#0a0c0e;font-weight:600;stroke:none">${s.text}</text>`).join('');
+    // Zeitachse: runde Uhrzeiten, mindestens 55 px Abstand
+    if (cfg.zeit) {
+      const mpi = cfg.minProIndex || 1, schritt = [5, 10, 15, 30, 60, 120, 240].find((s) => s / mpi * bw >= 55) || 240;
+      let letzt = -1e9;
+      for (let i = 0; i < n; i++) {
+        const z = cfg.zeit(i), [hh, mm] = (z || '').split(':').map(Number);
+        if (!isFinite(hh) || (hh * 60 + mm) % schritt || X(i) - letzt < 50) continue;
+        g += `<line x1="${X(i)}" x2="${X(i)}" y1="${O}" y2="${H - U}" class="gl"/><text x="${X(i)}" y="${H - 3}" text-anchor="middle" class="at">${z}</text>`; letzt = X(i);
+      }
+    }
+    for (const mk of cfg.marken || []) if (mk.i >= 0 && mk.i < n) g += `<line x1="${X(mk.i)}" x2="${X(mk.i)}" y1="${O}" y2="${H - U}" stroke="${mk.farbe || '#d8c06a'}" stroke-dasharray="2 2"/>${mk.text ? `<text x="${X(mk.i) + 3}" y="${O + 9}" class="at" style="fill:${mk.farbe || '#d8c06a'};font-size:9.5px">${mk.text}</text>` : ''}`;
+    box.innerHTML = `<svg width="${W}" height="${H}" style="display:block"><defs>${defs}</defs>${g}<line class="kv-fk" y1="${O}" y2="${H - U}" stroke="#7d8a90" stroke-dasharray="2 2" style="display:none"/></svg>`;
+    const svg = box.firstChild, fk = svg.lastChild;
+    svg.onmousemove = (e) => {
+      const rc = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - rc.left - L) / ((W - L - R) || 1) * (n - 1))));
+      fk.setAttribute('x1', X(i)); fk.setAttribute('x2', X(i)); fk.style.display = '';
+      if (cfg.tipp) zeig(e, cfg.tipp(i));
+    };
+    svg.onmouseleave = () => { fk.style.display = 'none'; tip.style.display = 'none'; };
+    if (cfg.klick) svg.onclick = (e) => { const rc = svg.getBoundingClientRect(); cfg.klick(Math.max(0, Math.min(n - 1, Math.round((e.clientX - rc.left - L) / ((W - L - R) || 1) * (n - 1))))); };
+  };
+  box._ro?.disconnect(); box._ro = new ResizeObserver(() => malen()); box._ro.observe(box);
+  requestAnimationFrame(malen);
+}
+const kurz = (x) => x == null ? '–' : Math.abs(x) >= 1e9 ? f(x / 1e9, 1) + 'B' : Math.abs(x) >= 1e6 ? f(x / 1e6, 1) + 'M' : Math.abs(x) >= 1e3 ? f(x / 1e3, 0) + 'k' : f(x, 0);
+
+// Druck: Kurs gegen VWAP, Delta je Minute und Volumen gegen üblich, letzte 45 Minuten auf einer Zeitachse
+function liveDruck(el, d) {
+  const k = (d.kerzen || []).slice(-46, -1);   // die laufende Minute ist noch nicht fertig
+  const t = d.tempo || {};
+  const dq = (a, b) => b ? vz(a / b * 100, 0) + ' %' : '–';
+  el.innerHTML = zahlen([['Delta 15 Min.', `<span class="${kl(d.delta_15)}">${dq(d.delta_15, d.volumen_15)}</span>`], ['Delta Tag', `<span class="${kl(d.delta)}">${dq(d.delta, d.volumen)}</span>`], ['Vol. × Tag', f(d.rvol_tag, 2)]]) +
+    `<table class="live-tempo"><thead><tr><th>Tempo</th><th>1 Min.</th><th>5 Min.</th><th>15 Min.</th></tr></thead><tbody><tr><td class="grau">Bewegung</td>${['1', '5', '15'].map((n) => `<td class="z ${kl(t[n]?.prozent)}">${t[n] ? vz(t[n].prozent, 2) + '%' : '–'}</td>`).join('')}</tr><tr><td class="grau" data-t="Bewegung geteilt durch die übliche Schwankung desselben Zeitraums (aus den letzten Handelstagen). Ab ±3 σ ungewöhnlich schnell.">in σ</td>${['1', '5', '15'].map((n) => sigZelle(t[n]?.sigma)).join('')}</tr></tbody></table>` +
+    `<div class="pl live-druck"></div>`;
+  if (k.length < 3) return;
+  const rv = k.map((x) => x.rvol), rmax = Math.min(10, Math.max(4.5, ...rv.filter((v) => v != null)) * 1.05);
+  const nk = (d.waehrung === 'USD' || !d.waehrung) && d.preis < 1000 ? 2 : 1;
+  kurve($('.live-druck', el), {
+    n: k.length, zeit: (i) => uhrzeit(k[i].t * 1000),
+    felder: [
+      { titel: 'Kurs und VWAP', h: 1.3, fmt: (v) => f(v, nk), reihen: [{ w: k.map((x) => x.vwap), farbe: '#7fb8ff', strich: true, breite: 1 }, { w: k.map((x) => x.c), farbe: css('--text'), ende: true }] },
+      { titel: 'Delta je Minute (Käufer +, Verkäufer −)', h: 1, sym: true, fmt: kurz, reihen: [{ w: k.map((x) => x.delta), art: 'balken', deck: (v, i) => k[i].v ? Math.min(1, .35 + Math.abs(v) / k[i].v * 2) : .5 }] },
+      { titel: 'Volumen gegen üblich', h: 1, min: 0, max: rmax, fmt: (v) => f(v, 0) + '×', ref: [{ y: 1, text: 'üblich', farbe: '#7d8a90' }, { y: 4, text: '4×', farbe: '#d8c06a' }],
+        reihen: [{ w: rv.map((v) => v == null ? null : Math.min(v, rmax)), art: 'balken', farbeFn: (v) => v >= 4 ? '#d8c06a' : v >= 2 ? '#a89a5c' : v >= 1 ? css('--feld') : '#3a454b' }] },
+    ],
+    tipp: (i) => { const x = k[i]; return `<b>${uhrzeit(x.t * 1000)}</b> · Kurs ${f(x.c, 2)} (VWAP ${f(x.vwap, 2)})<br>Delta ${mioV(x.delta)} von ${mio(x.v)} (${vz(x.v ? x.delta / x.v * 100 : 0, 0)} %)<br>Volumen ${f(x.rvol, 1)}× üblich (${mio(x.v)} statt ${mio(x.ueblich)})`; },
+    klick: (i) => { liveMarke = k[i].t; fensterNeu(['LV']); },
+  });
+}
+
+BILDSCHIRME.LIVE = {
+  name: 'Live: ein Wert in die Tiefe',
+  reihen: '1fr 1fr 1fr',
+  leisteGruppe: 'fokus',
+  leisteTakt: 5,
+  get leisteUrls() { return [liveUrl(), MARKT_URL]; },
+  quellen: [['Yahoo', '1-Minuten-Kerzen, wenige Sekunden alt, alle 5 s'], ['Delta', 'Schätzung aus jeder Minutenkerze (kein Orderbuch)'], ['Üblich', 'Median derselben Minute der letzten 5 Handelstage']],
+  async leiste(el) {
+    const d = await holen(liveUrl());
+    const m = await holen(MARKT_URL).catch(() => null);
+    const frisch = d.alter != null && d.alter < 90;
+    const lage = d.eroeffnung?.fertig && d.eroeffnung.hoch ? Math.max(0, Math.min(100, (d.preis - d.eroeffnung.tief) / ((d.eroeffnung.hoch - d.eroeffnung.tief) || 1) * 100)) : null;
+    const dq = d.volumen ? d.delta / d.volumen * 100 : null, dq15 = d.volumen_15 ? d.delta_15 / d.volumen_15 * 100 : null;
+    const zelle = (n, wert, unten, t, skala) => `<div class="kz kz-einfach"${t ? ` data-t="${esc(t)}"` : ''}><div class="n"><span>${n}</span></div><div class="gross">${wert}</div><div class="dif">${unten || ''}</div>${skala || ''}</div>`;
+    const sk = (pos, a, b) => pos == null ? '' : `<div class="skala"><span>${a}</span><div class="bahn"><b style="left:${Math.max(0, Math.min(100, pos))}%"></b></div><span>${b}</span></div>`;
+    el.style.gridTemplateColumns = 'minmax(8rem, 1fr) minmax(9rem, 1.2fr) repeat(7, 1fr)';
+    el.innerHTML = `<div class="kz kz-einfach vol-wahl"><div class="n"><span>Wert</span><small>Taste W</small></div><button class="wm-knopf" aria-haspopup="listbox">${esc(liveTicker)}<span class="wm-pfeil">▾</span></button><div class="dif">${esc(d.name || '')}</div></div>` +
+      `<div class="kz kz-einfach" data-t="${esc(d.quelle || '')}"><div class="n"><span>${frisch ? '<i class="led"></i>' : ''}Kurs ${esc(d.waehrung || '')}</span><small>${d.kurs_aus && d.kurs_aus !== 'offen' ? esc(d.kurs_aus_name) + ' · ' : ''}${d.alter ?? '–'} s alt</small></div><div class="gross">${f(d.preis, d.preis > 999 ? 1 : 2)}</div><div class="dif"><span class="${kl(d.veraenderung)}">${vz(d.veraenderung, 2)} %</span>${d.schluss && d.kurs_aus !== 'offen' ? ` · seit Schluss <span class="${kl(d.preis - d.schluss)}">${vz((d.preis / d.schluss - 1) * 100, 2)} %</span>` : ` · Vortag ${f(d.vortag, 2)}`}</div></div>` +
+      zelle('gegen VWAP', `<span class="${kl(d.abstand_vwap_sd)}">${vz(d.abstand_vwap_sd, 1)}σ</span>`, 'VWAP ' + f(d.vwap, 2), 'Abstand zum volumengewichteten Durchschnittspreis des Tages in Standardabweichungen. Über +2 σ bzw. unter −2 σ ist weit gelaufen.', sk(50 + (d.abstand_vwap_sd || 0) * 16.7, '−3σ', '+3σ')) +
+      zelle('Delta Tag', `<span class="${kl(dq)}">${vz(dq, 0)}<small>%</small></span>`, mioV(d.delta) + ' Stück', 'Geschätzter Überhang der Käufer (+) bzw. Verkäufer (−) in % des Volumens. Schätzung aus jeder Minutenkerze.', sk(50 + (dq || 0) * 2, 'Verk.', 'Käufer')) +
+      zelle('Delta 15 Min.', `<span class="${kl(dq15)}">${vz(dq15, 0)}<small>%</small></span>`, mioV(d.delta_15) + ' Stück', 'Wie Delta Tag, nur die letzten 15 Minuten. Läuft es gegen den Kurs, steht unten bei „Lage“ eine Divergenz.', sk(50 + (dq15 || 0) * 1.5, 'Verk.', 'Käufer')) +
+      zelle('Volumen', `${f(d.rvol_tag, 2)}<small>×</small>`, 'gegen üblich bis jetzt', 'Volumen seit Eröffnung gegen den Median derselben Minuten der letzten 5 Handelstage.', sk(Math.log2(d.rvol_tag || 1) * 25 + 50, '0,25×', '4×')) +
+      zelle('Tempo 5 Min.', `<span class="${kl(d.tempo?.['5']?.sigma)}">${vz(d.tempo?.['5']?.sigma, 1)}σ</span>`, d.tempo?.['5'] ? vz(d.tempo['5'].prozent, 2) + ' %' : '', 'Bewegung der letzten 5 Minuten geteilt durch die übliche 5-Minuten-Schwankung. Ab ±3 σ ungewöhnlich schnell.', sk(50 + (d.tempo?.['5']?.sigma || 0) * 12.5, '−4σ', '+4σ')) +
+      zelle('Eröffnungsspanne', lage == null ? '–' : d.preis > d.eroeffnung.hoch ? '<span class="plus">darüber</span>' : d.preis < d.eroeffnung.tief ? '<span class="minus">darunter</span>' : f(lage, 0) + '<small>%</small>', d.eroeffnung?.fertig ? `${f(d.eroeffnung.tief, 2)} – ${f(d.eroeffnung.hoch, 2)}` : 'läuft noch', 'Lage des Kurses in der Spanne der ersten 30 Minuten (0 % = Tief, 100 % = Hoch, darüber/darunter = ausgebrochen).', sk(lage == null ? null : Math.max(0, Math.min(100, lage)), 'tief', 'hoch')) +
+      (m && !m.fehler ? zelle('S&amp;P 500 innen', `<span class="plus">${m.oben.at(-1)}</span>/<span class="minus">${m.unten.at(-1)}</span>`, `Minuten-TICK ${vz(m.tick.at(-1), 0)}`, 'Wie viele S&P-500-Werte über bzw. unter ihrem Vortagesschluss stehen; Minuten-TICK = Werte, die in der letzten Minute stiegen, minus die, die fielen.', sk(m.oben.at(-1) / m.n * 100, 'alle ↓', 'alle ↑')) : zelle('S&amp;P 500 innen', '–', 'lädt'));
+    $('.wm-knopf', el).onclick = (e) => { e.stopPropagation(); volMenue(e.currentTarget, liveListe, liveWechseln); };
+  },
+  fenster: [
+    { k: 'LV', get titel() { return `${esc(liveTicker)} live · 1-Minuten-Kerzen`; }, s: 7, reihe: 2, gruppen: ['fokus'], takt: 5, get urls() { return [liveUrl()]; }, ziel: 'chartanalyse',
+      html: '<div class="live-kopf"><span class="mkt-tasten"><button data-lf="tag" data-t="9:30–16:00 New York">Kernhandel</button><button data-lf="erw" data-t="ganzer Handelstag im 23/5-Handel: Overnight ab 21:00 (Vorabend), vorbörslich ab 4:00, Kernhandel, nachbörslich bis 20:00 (New York)">23 Std.</button><button data-lf="60">Letzte 60 Min.</button></span><span class="grau live-leg"><i style="background:#7fb8ff"></i>VWAP ±1/2σ <i style="background:#d8c06a"></i>Eröffnungsspanne · ● Volumen ≥ 4× <i style="background:var(--feld)"></i>POC, Value Area</span></div><div class="pl live-chart"></div>',
+      async laden(el) {
+        const d = await holen(liveUrl());
+        el.querySelectorAll('[data-lf]').forEach((b) => { b.classList.toggle('an', b.dataset.lf === liveFenster); b.onclick = () => { liveFenster = b.dataset.lf; try { localStorage.setItem('terminalLiveFenster', liveFenster); } catch {} fensterNeu(['LV']); }; });
+        const box = $('.live-chart', el);
+        requestAnimationFrame(() => liveChart(box, d));
+        new ResizeObserver(() => liveChart(box, d)).observe(box);
+        return `${d.kerzen.length} Min. · ${d.alter ?? '–'} s alt`;
+      } },
+    { k: 'VP', titel: 'Volumenprofil heute', s: 2, reihe: 2, gruppen: ['fokus'], takt: 15, get urls() { return [liveUrl()]; },
+      async laden(el) {
+        const d = await holen(liveUrl()), p = d.profil;
+        if (!p?.preise) throw new Error('noch kein Handel');
+        const mx = Math.max(...p.volumen);
+        el.innerHTML = zahlen([['POC', f(p.poc, 2)], ['VA', `${f(p.val, 1)}–${f(p.vah, 1)}`]]) + `<div class="live-profil">${p.preise.map((pr, i) => ({ pr, v: p.volumen[i] })).reverse().map(({ pr, v }) => {
+          const inVa = pr >= p.val && pr <= p.vah, hier = Math.abs(pr - d.preis) <= (p.preise[1] - p.preise[0]) / 2;
+          return `<div class="${hier ? 'hier' : ''}" data-t="${f(pr, 2)}: ${mio(v)} Stück${Math.abs(pr - p.poc) < 1e-6 ? ' · POC' : ''}"><span>${f(pr, pr > 999 ? 0 : 2)}</span><i style="width:${v / mx * 100}%;background:${Math.abs(pr - p.poc) < 1e-6 ? '#d8c06a' : inVa ? css('--feld') : '#3a454b'}"></i></div>`;
+        }).join('')}</div>`;
+        return 'Kurs markiert';
+      } },
+    { k: 'DR', titel: 'Druck und Tempo', s: 3, reihe: 2, gruppen: ['fokus'], takt: 5, get urls() { return [liveUrl()]; },
+      async laden(el) {
+        const d = await holen(liveUrl());
+        liveDruck(el, d);
+        return 'letzte 45 Min. · Klick: im Chart';
+      } },
+    { k: 'TP', titel: 'Minuten-Tape', s: 3, gruppen: ['fokus'], takt: 5, get urls() { return [liveUrl()]; }, html: '<table class="live-tape"></table>',
+      async laden(el) {
+        const d = await holen(liveUrl());
+        const alleK = [...(d.erweitert || []).map((x) => ({ ...x, ext: true })), ...(d.kerzen || [])].sort((p, q) => p.t - q.t), k = alleK.slice(-40).reverse();
+        $('table', el).innerHTML = `<thead><tr><th>Zeit</th><th>Schluss</th><th>Δ</th><th>Volumen</th><th>×</th><th>Delta</th></tr></thead><tbody>` + k.map((x, i) => {
+          const vor = alleK[alleK.length - 1 - i - 1], dp = vor ? (x.c / vor.c - 1) * 100 : null, laufend = i === 0 && d.sitzung !== 'zu' && d.sitzung !== 'pause';
+          return `<tr data-minute="${x.t}" class="${x.rvol >= 4 ? 'live-gross' : ''}${laufend ? ' grau' : ''}" data-t="${laufend ? 'Minute läuft noch' : x.ext ? { nacht: 'Overnight', vor: 'vorbörslich', nach: 'nachbörslich' }[x.s] || '' : `VWAP ${f(x.vwap, 2)}`}"><td class="z grau">${uhrzeit(x.t * 1000)}${x.ext ? '<sup class="us-phase"> ' + ({ nacht: 'ON', vor: 'V', nach: 'N' }[x.s] || '') + '</sup>' : ''}</td><td class="z">${f(x.c, 2)}</td><td class="z ${kl(dp)}">${vz(dp, 2)}</td><td class="z${x.ext && !x.v ? ' grau' : ''}">${x.ext && !x.v ? '–' : mio(x.v)}</td><td class="z" style="background:${x.rvol >= 2 ? `color-mix(in srgb, #d8c06a ${Math.min(45, Math.round(Math.log2(x.rvol) * 15))}%, transparent)` : 'transparent'}">${f(x.rvol, 1)}</td><td class="z" style="background:${zellFarbe(x.v ? x.delta / x.v : 0, 1)}">${x.ext && !x.v ? '<span class="grau">–</span>' : mioV(x.delta)}</td></tr>`;
+        }).join('') + '</tbody>';
+        el.querySelectorAll('tr[data-minute]').forEach((z) => { z.onclick = () => { liveMarke = +z.dataset.minute; fensterNeu(['LV']); }; });
+        return 'Klick: im Chart zeigen';
+      } },
+    { k: 'AM', titel: 'Auffällige Minuten heute', s: 3, gruppen: ['fokus'], takt: 15, get urls() { return [liveUrl()]; }, html: '<table></table>',
+      async laden(el) {
+        const d = await holen(liveUrl()), a = (d.ausreisser || []).slice().sort((p, q) => q.t - p.t);
+        $('table', el).innerHTML = a.length ? `<thead><tr><th>Zeit</th><th>×üblich</th><th>Kurs</th><th>Richtung</th><th>danach</th></tr></thead><tbody>` + a.map((x) => {
+          const dp = (d.preis / x.c - 1) * 100, rt = x.v ? x.delta / x.v : 0;
+          return `<tr data-minute="${x.t}" data-t="Volumen ${mio(x.v)} statt ${mio(x.ueblich)} · Delta ${mioV(x.delta)}"><td class="z grau">${uhrzeit(x.t * 1000)}</td><td class="z" style="background:color-mix(in srgb, #d8c06a ${Math.min(45, Math.round(Math.log2(x.rvol) * 12))}%, transparent)">${f(x.rvol, 1)}</td><td class="z">${f(x.c, 2)}</td><td class="z ${rt > .2 ? 'plus' : rt < -.2 ? 'minus' : 'grau'}">${rt > .2 ? 'Käufer' : rt < -.2 ? 'Verkäufer' : 'gemischt'}</td><td class="z ${kl(dp)}">${vz(dp, 2)}%</td></tr>`;
+        }).join('') + '</tbody>' : '<tbody><tr><td class="grau">Heute noch keine Minute mit 4-fachem Volumen.</td></tr></tbody>';
+        el.querySelectorAll('tr[data-minute]').forEach((z) => { z.onclick = () => { liveMarke = +z.dataset.minute; fensterNeu(['LV']); }; });
+        return '„danach“ = Kurs jetzt';
+      } },
+    { k: 'GM', get titel() { return `${esc(liveTicker)} gegen den Markt`; }, s: 3, gruppen: ['fokus', 'markt'], takt: 15,
+      get urls() { return [liveUrl(), ...liveBezuege().map((t) => '/api/live/fokus?ticker=' + t)]; },
+      html: '<div class="satz mehrz gm-satz"></div><div class="pl gm-chart"></div>',
+      async laden(el) {
+        const bz = liveBezuege();
+        const [d, ...bd] = await Promise.all([holen(liveUrl()), ...bz.map((t) => holen('/api/live/fokus?ticker=' + t).catch(() => null))]);
+        const k = d.kerzen || []; if (k.length < 3) throw new Error('noch kein Handel heute');
+        const pr = (x, vor) => (x / vor - 1) * 100;
+        const reihe = (q) => { if (!q?.kerzen?.length) return null; const m = new Map(q.kerzen.map((x) => [x.t, x.c])); let l = null; return k.map((x) => { const c = m.get(x.t); if (c != null) l = c; return l == null ? null : pr(l, q.vortag); }); };
+        const eigen = k.map((x) => pr(x.c, d.vortag)), b0 = reihe(bd[0]), b1 = reihe(bd[1]);
+        if (!b0) throw new Error(bz[0] + ' gerade nicht lesbar');
+        const vor = eigen.map((v, i) => b0[i] == null ? null : v - b0[i]);
+        // Beta heute aus 5-Minuten-Renditen (ab 12 Abschnitten), Rest = eigenständige Bewegung
+        let beta = null; const ra = [], rb = [];
+        for (let i = 5; i < k.length; i += 5) if (b0[i] != null && b0[i - 5] != null) { ra.push(eigen[i] - eigen[i - 5]); rb.push(b0[i] - b0[i - 5]); }
+        if (ra.length >= 12) { const ma = ra.reduce((p, q) => p + q, 0) / ra.length, mb = rb.reduce((p, q) => p + q, 0) / rb.length; let c = 0, v = 0; ra.forEach((x, i) => { c += (x - ma) * (rb[i] - mb); v += (rb[i] - mb) ** 2; }); beta = v ? c / v : null; }
+        const e = eigen.at(-1), m0 = b0.at(-1), v0 = vor.at(-1), rest = beta == null ? null : e - beta * m0;
+        const nb = (t) => t === 'SPY' ? 'S&amp;P 500' : t === 'QQQ' ? 'Nasdaq 100' : t === 'IWM' ? 'Russell 2000' : esc(t);
+        $('.gm-satz', el).innerHTML = liveTicker === bz[0] ? '' : `<b>${esc(liveTicker)} ${vz(e, 2)} %</b>, ${nb(bz[0])} ${vz(m0, 2)} %: <span class="${kl(v0)}">${vz(v0, 2)} Pp.</span> ${v0 >= 0 ? 'besser' : 'schwächer'}.` +
+          (beta != null ? ` Beta heute ${f(beta, 2)}${Math.abs(beta) > .2 ? `: der Markt erklärt ${vz(beta * m0, 2)} %, eigenständig <span class="${kl(rest)}">${vz(rest, 2)} %</span>` : ''}.` : '');
+        const nk = Math.max(...[...eigen, ...b0].filter((v) => v != null).map(Math.abs)) < 1 ? 2 : 1;
+        kurve($('.gm-chart', el), {
+          n: k.length, zeit: (i) => uhrzeit(k[i].t * 1000),
+          felder: [
+            { titel: 'seit Vortagesschluss, %', h: 1.6, null: true, fmt: (v) => vz(v, nk), reihen: [
+              ...(b1 ? [{ w: b1, farbe: '#8a7fd0', strich: true, breite: 1, ende: esc(bz[1]) }] : []),
+              { w: b0, farbe: '#7fb8ff', breite: 1.1, ende: esc(bz[0]) }, { w: eigen, farbe: css('--text'), breite: 1.5, ende: true }] },
+            { titel: `Vorsprung gegen ${esc(bz[0])} in Pp.`, h: 1, fmt: (v) => vz(v, nk), reihen: [{ w: vor, art: 'flaeche', ende: true }] },
+          ],
+          tipp: (i) => `<b>${uhrzeit(k[i].t * 1000)}</b> · ${esc(liveTicker)} ${vz(eigen[i], 2)} % · ${esc(bz[0])} ${vz(b0[i], 2)} %${b1 ? ` · ${esc(bz[1])} ${vz(b1[i], 2)} %` : ''}<br>Vorsprung ${vz(vor[i], 2)} Pp.`,
+          klick: (i) => { liveMarke = k[i].t; fensterNeu(['LV']); },
+        });
+        return beta != null ? `Beta heute ${f(beta, 2)}` : 'Klick: Minute im Chart';
+      } },
+    { k: 'LG', titel: 'Lage und Sprünge im S&amp;P 500', s: 3, gruppen: ['fokus', 'markt'], takt: 15, get urls() { return [liveUrl(), MARKT_URL, '/api/nachrichten/live?stunden=12']; },
+      html: '<div class="bp-titel">Lage (feste Regeln, keine Vorhersage)</div><div class="live-lage"></div><div class="bp-titel">Sprünge im S&amp;P 500 (über 4 σ in 5 Min.) mit News</div><table class="liste lg-sp"></table>',
+      async laden(el) {
+        const d = await holen(liveUrl());
+        $('.live-lage', el).innerHTML = liveLage(d).map(([t, r, warn]) => `<div class="${warn ? 'warn' : ''}"><i class="${r > 0 ? 'plus' : r < 0 ? 'minus' : ''}"></i>${esc(t)}</div>`).join('');
+        // Sprünge im S&P 500
+        const [m, n] = await Promise.all([holen(MARKT_URL).catch(() => null), holen('/api/nachrichten/live?stunden=12').catch(() => ({ meldungen: [] }))]);
+        const sp = (m?.spruenge || []).slice().reverse().slice(0, 12);
+        const heute = new Date(); const tsVon = (min) => { const t = new Date(heute); t.setHours(0, min + nyVersatz(), 0, 0); return t.getTime(); };
+        $('.lg-sp', el).innerHTML = sp.length ? '<tbody>' + sp.map((x) => {
+          const t0 = tsVon(x.minute), passt = (n.meldungen || []).filter((q) => (q.ticker || []).includes(x.ticker) && Math.abs(new Date(q.zeit) - t0) < 30 * 60e3);
+          const l = sicher(passt[0]?.link);
+          return `<tr data-markt="${esc(x.ticker)}" data-t="Doppelklick: als Wert"><td class="z grau">${nyZeit(x.minute)}</td><td><b class="mono">${esc(x.ticker)}</b></td><td class="z ${kl(x.prozent)}">${vz(x.prozent, 2)}%</td><td class="z grau">${vz(x.sigma, 0)}σ</td><td class="txt">${passt.length ? (l ? `<a href="${esc(l)}" target="_blank" rel="noopener">${esc(passt[0].titel)}</a>` : esc(passt[0].titel)) : '<span class="grau">keine Meldung</span>'}</td></tr>`;
+        }).join('') + '</tbody>' : '<tbody><tr><td colspan="4" class="grau">Heute noch kein Sprung über 4 σ. Stärkste Bewegungen der letzten 15 Min.:</td></tr>' + (m?.beweger || []).slice(0, 8).map((x) => `<tr data-markt="${esc(x.ticker)}" data-t="Doppelklick: als Wert"><td><b class="mono">${esc(x.ticker)}</b></td><td class="z ${kl(x.m15)}">${vz(x.m15, 2)}%</td><td class="z grau">heute ${vz(x.tag, 1)}%</td><td class="txt grau">${esc(x.sektor || '')}</td></tr>`).join('') + '</tbody>';
+        el.querySelectorAll('tr[data-markt]').forEach((z) => { z.ondblclick = () => liveWechseln(z.dataset.markt); });
+        return 'Doppelklick: Sprung als Wert';
+      } },
+  ],
+};
+
+// ---------- FLOW: Innenleben des Markts ----------
+const flowZeit = (m) => nyZeit(m.minuten.at(-1));
+
+BILDSCHIRME.FLOW = {
+  name: 'Flow: Innenleben des Markts',
+  reihen: '1fr 1fr 1fr',
+  leisteGruppe: 'breite',
+  leisteTakt: 15,
+  leisteUrls: [MARKT_URL, KRYPTO_URL],
+  quellen: [['Yahoo', 'alle S&P-500-Werte, 1-Minuten-Kurse, jede Minute'], ['Binance', 'Bitcoin: jeder Trade mit Käufer-/Verkäuferseite, Orderbuch, Futures'], ['Gewichte', 'Börsenwert, Näherung']],
+  async leiste(el) {
+    const [m, k] = await Promise.all([holen(MARKT_URL), holen(KRYPTO_URL).catch(() => null)]);
+    if (m.fehler) throw new Error(m.fehler);
+    const n = m.minuten.length, t10 = m.tick.slice(-10), tick10 = t10.reduce((a, b) => a + b, 0) / (t10.length || 1);
+    const h15 = m.neu_hoch.slice(-15).reduce((a, b) => a + b, 0), l15 = m.neu_tief.slice(-15).reduce((a, b) => a + b, 0);
+    const zelle = (n0, wert, unten, t, pos, a, b) => `<div class="kz kz-einfach" data-t="${esc(t)}"><div class="n"><span>${n0}</span></div><div class="gross">${wert}</div><div class="dif">${unten}</div>${pos == null ? '' : `<div class="skala"><span>${a}</span><div class="bahn"><b style="left:${Math.max(0, Math.min(100, pos))}%"></b></div><span>${b}</span></div>`}</div>`;
+    let btc = '';
+    if (k && !k.fehler && k.minuten?.length) {
+      const l60 = k.minuten.slice(-60), net = l60.reduce((a, x) => a + x.kauf - x.verkauf, 0), ges = l60.reduce((a, x) => a + x.kauf + x.verkauf, 0);
+      const ub = k.buch?.baender?.['0.5']?.ungleich;
+      btc = zelle('BTC Delta 60 Min.', `<span class="${kl(net)}">${vz(net / ges * 100, 0)}<small>%</small></span>`, mioV(net) + ' $', 'Echter Überhang aggressiver Käufer (+) bzw. Verkäufer (−) in der letzten Stunde, in % des gehandelten Werts (Binance Spot).', 50 + net / ges * 200, 'Verk.', 'Käufer') +
+        zelle('BTC Orderbuch ±0,5 %', `<span class="${kl(ub)}">${vz(ub, 0)}<small>%</small></span>`, `Kurs ${f(k.letzter?.preis || k.minuten.at(-1).c, 0)} $`, 'Ungleichgewicht der offenen Kauf- und Verkaufsaufträge bis 0,5 % um die Mitte. Kann sich in Sekunden ändern (Aufträge werden oft zurückgezogen).', 50 + (ub || 0) / 2, 'Verk.', 'Käufer');
+    }
+    el.style.gridTemplateColumns = `repeat(${btc ? 9 : 7}, 1fr)`;
+    el.innerHTML =
+      zelle('S&amp;P 500 jetzt', `<span class="${kl(m.index_tag)}">${vz(m.index_tag, 2)}<small>%</small></span>`, `15 Min. ${vz(m.index_15, 2)} % · Stand ${flowZeit(m)}`, 'Aus allen Mitgliedern mit Börsenwert-Gewicht gerechnet.', null) +
+      zelle('Steigend / fallend', `<span class="plus">${m.oben.at(-1)}</span>/<span class="minus">${m.unten.at(-1)}</span>`, `von ${m.n} · vor 30 Min. ${m.oben.at(-31) ?? '–'}/${m.unten.at(-31) ?? '–'}`, 'Werte über bzw. unter ihrem Vortagesschluss.', m.oben.at(-1) / m.n * 100, 'alle ↓', 'alle ↑') +
+      zelle('Minuten-TICK', `<span class="${kl(m.tick.at(-1))}">${vz(m.tick.at(-1), 0)}</span>`, `Ø 10 Min. ${vz(tick10, 0)}`, 'Werte, die in der letzten Minute stiegen, minus Werte, die fielen (wie NYSE TICK, aber je Minute statt je Trade). Über +250 bzw. unter −250 = breiter Kauf- bzw. Verkaufsschub.', 50 + m.tick.at(-1) / 10, '−500', '+500') +
+      zelle('Neue Tageshochs/-tiefs', `<span class="plus">${h15}</span>/<span class="minus">${l15}</span>`, 'letzte 15 Min.', 'Wie oft ein Wert in den letzten 15 Minuten ein neues Tageshoch bzw. -tief machte.', h15 + l15 ? h15 / (h15 + l15) * 100 : 50, 'Tiefs', 'Hochs') +
+      zelle('Über Eröffnung', `${f(m.ueber_eroeffnung.at(-1), 0)}<small>%</small>`, 'der Werte', 'Anteil der Werte über ihrem Eröffnungskurs: Wird im Handel gekauft oder verkauft, unabhängig von der Lücke über Nacht?', m.ueber_eroeffnung.at(-1), '0 %', '100 %') +
+      zelle('Gleichlauf 15 Min.', m.gleichlauf == null ? '–' : `${m.gleichlauf}<small>%</small>`, m.gleichlauf >= 75 ? 'alles läuft gleich: Makro' : m.gleichlauf <= 55 ? 'jeder für sich' : 'gemischt', 'Anteil der Werte, die in den letzten 15 Minuten in Richtung des Index liefen. Hoch = Makro-getrieben (Zinsen, News), niedrig = Einzelwerte.', m.gleichlauf, '50 %', '100 %') +
+      zelle('Sektoren', `<span class="plus">${esc(m.sektoren[0]?.name || '')}</span>`, `schwächster: <span class="minus">${esc(m.sektoren.at(-1)?.name || '')}</span>`, 'Stärkster und schwächster Sektor heute.', null) + btc;
+  },
+  fenster: [
+    { k: 'BRT', titel: 'Breite über den Tag: trägt der Markt den Index?', s: 6, gruppen: ['breite'], takt: 30, urls: [MARKT_URL],
+      html: '<div class="satz mehrz brt-satz"></div><div class="pl brt-chart"></div>',
+      async laden(el) {
+        const m = await holen(MARKT_URL), n = m.minuten.length;
+        const sp = m.sp500 ? m.sp500.verlauf.map((v) => v == null ? null : (v / m.sp500.vortag - 1) * 100) : m.minuten.map(() => null);
+        const netto = m.oben.map((o, i) => o - m.unten[i]);
+        // Bestätigt die Breite den Index? Vergleich der letzten 30 Minuten und Lage zum Tageshoch/-tief
+        const j = Math.max(0, n - 31), dS = (sp.at(-1) ?? 0) - (sp[j] ?? 0), dB = netto.at(-1) - netto[j];
+        const spw = sp.filter((v) => v != null), spHoch = Math.max(...spw), spTief = Math.min(...spw), nHoch = Math.max(...netto), nTief = Math.min(...netto);
+        const amHoch = sp.at(-1) >= spHoch - (spHoch - spTief) * .1, amTief = sp.at(-1) <= spTief + (spHoch - spTief) * .1;
+        let satz;
+        if (amHoch && netto.at(-1) < nHoch - m.n * .12) satz = `<b class="warn">S&amp;P 500 nahe am Tageshoch, die Breite nicht</b> (${vz(netto.at(-1), 0)} gegen ${vz(nHoch, 0)} am besten Punkt): wenige große Werte tragen den Anstieg.`;
+        else if (amTief && netto.at(-1) > nTief + m.n * .12) satz = `<b class="warn">S&amp;P 500 nahe am Tagestief, die Breite nicht</b> (${vz(netto.at(-1), 0)} gegen ${vz(nTief, 0)}): der Verkauf ist schmal, die meisten Werte halten.`;
+        else if (Math.abs(dS) > .1 && Math.sign(dS) !== Math.sign(dB) && Math.abs(dB) > m.n * .05) satz = `<b class="warn">Divergenz 30 Min.:</b> Index ${vz(dS, 2)} %, aber Breite ${vz(dB, 0)} Werte.`;
+        else satz = `Breite ${Math.abs(dB) < m.n * .03 ? 'ruhig' : dB > 0 ? 'wird besser' : 'wird schlechter'} (30 Min. ${vz(dB, 0)} Werte, Index ${vz(dS, 2)} %)${Math.sign(dS) === Math.sign(dB) || Math.abs(dS) <= .1 ? ', bestätigt den Index' : ''}.`;
+        // Tag als Ganzes: Index und Mehrheit der Werte in verschiedene Richtungen = die Schwergewichte entscheiden
+        const iT = sp.at(-1), nT = netto.at(-1);
+        if (iT != null && Math.abs(iT) > .3 && Math.sign(iT) !== Math.sign(nT) && Math.abs(nT) > m.n * .05)
+          satz = `<b class="warn">Index ${vz(iT, 2)} %, aber ${iT < 0 ? m.oben.at(-1) + ' von ' + m.n + ' Werten steigen' : m.unten.at(-1) + ' von ' + m.n + ' Werten fallen'}:</b> wenige Schwergewichte ${iT < 0 ? 'ziehen den Index nach unten' : 'tragen den Index'}, der breite Markt sieht anders aus. ` + satz;
+        $('.brt-satz', el).innerHTML = satz;
+        kurve($('.brt-chart', el), {
+          n, zeit: (i) => nyZeit(m.minuten[i]),
+          felder: [
+            { titel: 'S&amp;P 500 seit Vortag, %', h: 1.3, null: true, fmt: (v) => vz(v, 1), reihen: [{ w: sp, farbe: '#7fb8ff', ende: true }] },
+            { titel: `steigend minus fallend (von ${m.n})`, h: 1.3, fmt: (v) => vz(v, 0), reihen: [{ w: netto, art: 'flaeche', ende: true }] },
+            { titel: 'über Eröffnung, % der Werte', h: .8, min: 0, max: 100, fmt: (v) => f(v, 0), ref: [{ y: 50, text: '', farbe: '#7d8a90' }], reihen: [{ w: m.ueber_eroeffnung, farbe: css('--feld'), ende: true }] },
+          ],
+          tipp: (i) => `<b>${nyZeit(m.minuten[i])}</b> · S&amp;P ${vz(sp[i], 2)} %<br>steigend ${m.oben[i]} · fallend ${m.unten[i]} (netto ${vz(netto[i], 0)})<br>über Eröffnung ${f(m.ueber_eroeffnung[i], 0)} %`,
+        });
+        return 'Stand ' + flowZeit(m);
+      } },
+    { k: 'TCK', titel: 'Minuten-TICK', s: 3, gruppen: ['breite'], takt: 30, urls: [MARKT_URL],
+      async laden(el) {
+        const m = await holen(MARKT_URL), t = m.tick.slice(-120), mm = m.minuten.slice(-120);
+        const ext = t.filter((x) => x >= 250).length, exu = t.filter((x) => x <= -250).length;
+        const gl = t.map((_, i) => { const a = t.slice(Math.max(0, i - 9), i + 1); return a.reduce((p, q) => p + q, 0) / a.length; });
+        el.innerHTML = zahlen([['jetzt', `<span class="${kl(t.at(-1))}">${vz(t.at(-1), 0)}</span>`], ['Ø 10 Min.', `<span class="${kl(gl.at(-1))}">${vz(gl.at(-1), 0)}</span>`], ['Schübe ↑/↓', `<span class="plus">${ext}</span>/<span class="minus">${exu}</span>`]]) + '<div class="pl tck-chart"></div>';
+        const mx = Math.max(320, ...t.map(Math.abs)) * 1.05;
+        kurve($('.tck-chart', el), {
+          n: t.length, zeit: (i) => nyZeit(mm[i]),
+          felder: [{ min: -mx, max: mx, fmt: (v) => vz(v, 0), ref: [{ y: 250, text: '+250', farbe: '#d8c06a' }, { y: -250, text: '−250', farbe: '#d8c06a' }],
+            reihen: [{ w: t, art: 'balken', deck: (v) => Math.abs(v) >= 250 ? 1 : .45 }, { w: gl, farbe: '#d8c06a', breite: 1.4, ende: true }] }],
+          tipp: (i) => `<b>${nyZeit(mm[i])}</b> · TICK ${vz(t[i], 0)} · Ø 10 Min. ${vz(gl[i], 0)}`,
+        });
+        return 'letzte 2 Std., Gold = Ø 10 Min.';
+      } },
+    { k: 'HL', titel: 'Neue Tageshochs gegen -tiefs', s: 3, gruppen: ['breite'], takt: 30, urls: [MARKT_URL],
+      async laden(el) {
+        const m = await holen(MARKT_URL), n = m.minuten.length;
+        let a = 0, b = 0; const kh = m.neu_hoch.map((x) => (a += x)), kt = m.neu_tief.map((x) => (b += x));
+        const net15 = m.neu_hoch.map((_, i) => { let s0 = 0; for (let j = Math.max(0, i - 14); j <= i; j++) s0 += m.neu_hoch[j] - m.neu_tief[j]; return s0; });
+        el.innerHTML = zahlen([['Hochs heute', `<span class="plus">${kh.at(-1)}</span>`], ['Tiefs heute', `<span class="minus">${kt.at(-1)}</span>`], ['15 Min.', `<span class="${kl(net15.at(-1))}">${vz(net15.at(-1), 0)}</span>`]]) + '<div class="pl hl-chart"></div>';
+        kurve($('.hl-chart', el), {
+          n, zeit: (i) => nyZeit(m.minuten[i]),
+          felder: [
+            { titel: 'aufsummiert', h: 1.2, min: 0, fmt: (v) => f(v, 0), reihen: [{ w: kt, farbe: css('--verlust'), ende: true }, { w: kh, farbe: css('--gewinn'), ende: true }] },
+            { titel: 'Hochs minus Tiefs, je 15 Min.', h: 1, fmt: (v) => vz(v, 0), reihen: [{ w: net15, art: 'flaeche', ende: true }] },
+          ],
+          tipp: (i) => `<b>${nyZeit(m.minuten[i])}</b> · neue Hochs bis hier ${kh[i]} · Tiefs ${kt[i]}<br>letzte 15 Min.: ${vz(net15[i], 0)}`,
+        });
+        return 'ab 10:00 NY';
+      } },
+    { k: 'BEI', get titel() { return flowBei === '15' ? 'Wer bewegt den S&amp;P gerade? (15 Min.)' : 'Wer bewegt den S&amp;P heute?'; }, s: 4, gruppen: ['einzel'], takt: 30, urls: [MARKT_URL],
+      async laden(el) {
+        const m = await holen(MARKT_URL), b = flowBei === '15' ? m.beitraege_15 : m.beitraege_tag;
+        el.innerHTML = `<div class="live-kopf"><span class="mkt-tasten"><button data-fb="15" class="${flowBei === '15' ? 'an' : ''}">15 Min.</button><button data-fb="tag" class="${flowBei === 'tag' ? 'an' : ''}">Heute</button></span><span class="grau">Index ${vz(flowBei === '15' ? m.index_15 : m.index_tag, 2)} %</span></div>` +
+          balkenListe([...b.oben, ...b.unten.slice().reverse()].map((x) => ({ name: x.ticker, wert: x.bp, text: vz(x.prozent, 2) + '%', markt: x.ticker, t: `${x.ticker}: ${vz(x.bp, 2)} Basispunkte des Index, Aktie ${vz(x.prozent, 2)} %` })), '', 1);
+        el.querySelectorAll('[data-fb]').forEach((bt) => { bt.onclick = () => { flowBei = bt.dataset.fb; try { localStorage.setItem('terminalFlowBei', flowBei); } catch {} fensterNeu(['BEI']); }; });
+        el.querySelectorAll('.mb-zeile').forEach((z) => { z.ondblclick = () => { liveWechseln(z.dataset.markt); location.hash = '#LIVE'; }; });
+        return 'Balken in Basispunkten des Index';
+      } },
+    { k: 'SEK', titel: 'Sektoren live', s: 4, gruppen: ['sektoren'], takt: 30, urls: [MARKT_URL], html: '<table></table>',
+      async laden(el) {
+        const m = await holen(MARKT_URL);
+        $('table', el).innerHTML = `<thead><tr><th>Sektor</th><th>heute</th><th>15 Min.</th><th>steigend</th><th style="width:30%"></th></tr></thead><tbody>` + m.sektoren.map((s) =>
+          `<tr data-t="${s.n} Werte · ${f(s.gewicht, 1)} % des Index"><td>${esc(s.name)}</td><td class="z" style="background:${zellFarbe(s.tag, 2)}">${vz(s.tag, 2)}</td><td class="z" style="background:${zellFarbe(s.m15, .4)}">${vz(s.m15, 2)}</td><td class="z">${s.anteil_auf}%</td><td><div class="live-anteil"><i style="width:${s.anteil_auf}%"></i></div></td></tr>`).join('') + '</tbody>';
+        return 'Breite je Sektor';
+      } },
+    { k: 'BEW', titel: 'Bewegt sich jetzt (15 Min.)', s: 4, gruppen: ['einzel'], takt: 30, urls: [MARKT_URL], html: '<table></table>',
+      async laden(el) {
+        const m = await holen(MARKT_URL);
+        $('table', el).innerHTML = `<thead><tr><th>Wert</th><th>15 Min.</th><th>5 Min.</th><th>heute</th><th style="text-align:left">Sektor</th></tr></thead><tbody>` + m.beweger.map((x) =>
+          `<tr data-markt="${esc(x.ticker)}" data-t="Doppelklick: in LIVE ansehen"><td class="mono">${esc(x.ticker)}</td><td class="z" style="background:${zellFarbe(x.m15, 2)}">${vz(x.m15, 2)}</td><td class="z ${kl(x.m5)}">${vz(x.m5, 2)}</td><td class="z ${kl(x.tag)}">${vz(x.tag, 1)}</td><td class="txt grau" style="text-align:left">${esc(x.sektor || '')}</td></tr>`).join('') + '</tbody>';
+        el.querySelectorAll('tr[data-markt]').forEach((z) => { z.ondblclick = () => { liveWechseln(z.dataset.markt); location.hash = '#LIVE'; }; });
+        return 'Doppelklick: LIVE';
+      } },
+    { k: 'BTC', titel: 'Bitcoin: echter Orderflow', s: 6, gruppen: ['krypto'], takt: 5, urls: [KRYPTO_URL],
+      async laden(el) {
+        const k = await holen(KRYPTO_URL);
+        if (!k.minuten?.length) throw new Error(k.fehler || 'keine Daten');
+        const mi = k.minuten, n = mi.length;
+        let c = 0; const cvd = mi.map((x) => (c += x.kauf - x.verkauf));
+        const l15 = mi.slice(-15), d15 = l15.reduce((a, x) => a + x.kauf - x.verkauf, 0), v15 = l15.reduce((a, x) => a + x.kauf + x.verkauf, 0);
+        const p0 = mi[0].c, p = k.letzter?.preis || mi.at(-1).c;
+        const a30 = mi.at(-31)?.c, dc30 = cvd.at(-1) - (cvd.at(-31) ?? 0);
+        const div = a30 && Math.sign(p - a30) !== Math.sign(dc30) && Math.abs(p / a30 - 1) > .002;
+        el.innerHTML = zahlen([['Kurs', `${f(p, 0)} $ ${k.verbunden ? '<i class="led"></i>' : ''}`], ['4 Std.', `<span class="${kl(p - p0)}">${vz((p / p0 - 1) * 100, 2)} %</span>`], ['Delta 15 Min.', `<span class="${kl(d15)}">${vz(d15 / v15 * 100, 0)} %</span>`], ['CVD 4 Std.', `<span class="${kl(cvd.at(-1))}">${mioV(cvd.at(-1))} $</span>`]]) +
+          `<div class="satz mehrz">${div ? `<b class="warn">Divergenz 30 Min.:</b> Kurs ${vz((p / a30 - 1) * 100, 2)} %, aber Delta ${mioV(dc30)} $. Der Kurs läuft gegen den aggressiven Fluss.` : `30 Min.: Kurs ${vz(a30 ? (p / a30 - 1) * 100 : null, 2)} %, Delta ${mioV(dc30)} $${a30 && Math.sign(p - a30) === Math.sign(dc30) ? ', der Fluss bestätigt die Richtung' : ''}.`}</div>` +
+          '<div class="pl btc-chart"></div>' +
+          `<div class="bp-titel">Große Trades ab 250.000 $ (live, seit Verbindung)</div><div class="live-gross-liste">${(k.gross || []).slice(0, 12).map((g) => `<span class="chip ${g.seite === 'kauf' ? 'plus' : 'minus'}" data-t="${uhrzeit(g.t)} · ${f(g.preis, 0)} $">${g.seite === 'kauf' ? 'K' : 'V'} ${mio(g.wert)}</span>`).join('') || '<span class="grau">noch keine</span>'}</div>`;
+        // große Trades als Marken im Kurs-Feld
+        const idx = new Map(mi.map((x, i) => [Math.floor(x.t / 60), i]));
+        kurve($('.btc-chart', el), {
+          n, zeit: (i) => uhrzeit(mi[i].t * 1000),
+          felder: [
+            { titel: 'Kurs, $', h: 1.4, fmt: (v) => f(v, 0), reihen: [{ w: mi.map((x) => x.c), farbe: css('--text'), ende: true }] },
+            { titel: 'kumuliertes Delta (echt), $', h: 1, fmt: kurz, reihen: [{ w: cvd, art: 'flaeche', ende: kurz(cvd.at(-1)) }] },
+            { titel: 'Delta je Minute', h: .7, sym: true, fmt: kurz, reihen: [{ w: mi.map((x) => x.kauf - x.verkauf), art: 'balken' }] },
+          ],
+          marken: (k.gross || []).slice(0, 8).map((g) => ({ i: idx.get(Math.floor(g.t / 60000)) ?? -1, farbe: g.seite === 'kauf' ? css('--gewinn') : css('--verlust') })),
+          tipp: (i) => `<b>${uhrzeit(mi[i].t * 1000)}</b> · ${f(mi[i].c, 0)} $<br>Kauf ${mio(mi[i].kauf)} · Verkauf ${mio(mi[i].verkauf)} · Delta ${mioV(mi[i].kauf - mi[i].verkauf)} $<br>kumuliert ${mioV(cvd[i])} $`,
+        });
+        return 'Binance Spot BTC/USDT, je Minute';
+      } },
+    { k: 'OB', titel: 'Bitcoin-Orderbuch', s: 3, gruppen: ['krypto'], takt: 5, urls: [KRYPTO_URL],
+      async laden(el) {
+        const b = (await holen(KRYPTO_URL)).buch;
+        if (!b || b.fehler) throw new Error(b?.fehler || 'kein Orderbuch');
+        el.innerHTML = `<table><thead><tr><th>Band</th><th>Kauf</th><th>Verkauf</th><th>Ungleich</th></tr></thead><tbody>${Object.entries(b.baender).map(([pr, x]) => `<tr><td>±${f(+pr, pr < .2 ? 1 : 2)} %</td><td class="z">${mio(x.kauf)}</td><td class="z">${mio(x.verkauf)}</td><td class="z" style="background:${zellFarbe(x.ungleich, 50)}">${vz(x.ungleich, 0)}%</td></tr>`).join('')}</tbody></table>` +
+          '<svg class="voll"></svg>' + `<div class="bp-titel">Größte Aufträge ±2 % (Wände)</div><table><tbody>${b.waende.slice(0, 5).map((w) => `<tr><td class="z ${w.seite === 'kauf' ? 'plus' : 'minus'}">${f(w.preis, 0)}</td><td class="z">${mio(w.wert)} $</td><td class="z grau">${vz(w.abstand, 2)}%</td></tr>`).join('')}</tbody></table>`;
+        const svg = $('svg', el), B = 300, H = 100; svg.setAttribute('viewBox', `0 0 ${B} ${H}`); svg.setAttribute('preserveAspectRatio', 'none');
+        const ka = b.tiefe.kauf, ve = b.tiefe.verkauf, lo = b.mitte * .99, hi = b.mitte * 1.01, mx = Math.max(ka.at(-1)?.[1] || 1, ve.at(-1)?.[1] || 1);
+        const X = (p) => (p - lo) / (hi - lo) * B, Y = (v) => H - v / mx * (H - 4);
+        const treppe = (pts) => pts.map(([p, v], i) => (i ? 'L' : 'M') + X(p).toFixed(1) + ' ' + Y(v).toFixed(1)).join('');
+        svg.innerHTML = `<path d="${treppe(ka)}L${X(ka.at(-1)?.[0] || lo)} ${H}L${X(b.mitte)} ${H}Z" fill="${css('--gewinn')}" opacity=".25"/><path d="${treppe(ka)}" fill="none" stroke="${css('--gewinn')}" vector-effect="non-scaling-stroke"/><path d="${treppe(ve)}L${X(ve.at(-1)?.[0] || hi)} ${H}L${X(b.mitte)} ${H}Z" fill="${css('--verlust')}" opacity=".25"/><path d="${treppe(ve)}" fill="none" stroke="${css('--verlust')}" vector-effect="non-scaling-stroke"/><line x1="${B / 2}" x2="${B / 2}" y1="0" y2="${H}" stroke="${css('--grau')}" stroke-dasharray="2 2" vector-effect="non-scaling-stroke"/>`;
+        return `Spread ${f(b.spread, 2)} $ · Tiefe ±1 %`;
+      } },
+    { k: 'FUT', titel: 'Bitcoin-Futures: Positionierung', s: 3, gruppen: ['krypto'], takt: 60, urls: [KRYPTO_URL],
+      async laden(el) {
+        const fu = (await holen(KRYPTO_URL)).futures;
+        if (!fu) throw new Error('keine Futures-Daten');
+        const oi = fu.oi.wert, ls = fu.longshort.anteil_long, tk = fu.taker.verhaeltnis;
+        const oiCh = oi.length > 12 ? (oi.at(-1) / oi.at(-13) - 1) * 100 : null, oi24 = oi.length ? (oi.at(-1) / oi[0] - 1) * 100 : null;
+        el.innerHTML = zahlen([['Funding', `<span class="${kl(-(fu.funding || 0))}">${f(fu.funding, 4)} %</span>`], ['Open Int. 1 Std.', `<span class="${kl(oiCh)}">${vz(oiCh, 1)} %</span>`], ['Long-Konten', f(ls.at(-1), 0) + ' %'], ['Taker K/V', f(tk.at(-1), 2)]]) +
+          '<div class="bp-titel">Open Interest 24 Std. (' + vz(oi24, 1) + ' %)</div><div class="pl fut-oi"></div><div class="bp-titel">Taker Kauf/Verkauf je 5 Min. (über 1 = Käufer aggressiver)</div><div class="pl fut-tk"></div>' +
+          `<div class="satz">${oiCh > 1 ? 'Neue Positionen kommen dazu' : oiCh < -1 ? 'Positionen werden aufgelöst' : 'Open Interest ruhig'}${fu.funding > 0.03 ? ', Longs zahlen hohe Gebühren (überhitzt)' : fu.funding < 0 ? ', Shorts zahlen (Pessimismus)' : ''}.</div>`;
+        kurve($('.fut-oi', el), { n: oi.length, minProIndex: (fu.oi.t.length > 1 ? (fu.oi.t.at(-1) - fu.oi.t[0]) / 60000 / (fu.oi.t.length - 1) : 60), zeit: (i) => uhrzeit(fu.oi.t[i]), rechts: 46,
+          felder: [{ fmt: kurz, reihen: [{ w: oi, farbe: css('--feld'), ende: true }] }], tipp: (i) => `${uhrzeit(fu.oi.t[i])}: ${mio(oi[i])} $` });
+        kurve($('.fut-tk', el), { n: tk.length, minProIndex: 5, zeit: (i) => uhrzeit(fu.taker.t[i]), rechts: 46,
+          felder: [{ sym: true, fmt: (v) => f(v + 1, 2), reihen: [{ w: tk.map((x) => x - 1), art: 'balken' }] }],
+          tipp: (i) => `${uhrzeit(fu.taker.t[i])}: Kauf/Verkauf ${f(tk[i], 2)}` });
+        return 'Binance USDT-Futures';
+      } },
+  ],
+};
+// LIVE und FLOW gleich hinter MKT im Register
+{
+  const alt = { ...BILDSCHIRME }; for (const k of Object.keys(BILDSCHIRME)) delete BILDSCHIRME[k];
+  const reihe = ['MKT', 'LIVE', 'FLOW']; Object.assign(BILDSCHIRME, Object.fromEntries(reihe.map((k) => [k, alt[k]])), Object.fromEntries(Object.entries(alt).filter(([k]) => !reihe.includes(k))));
+}
+
 // ---------- Start ----------
-uhren(); setInterval(uhren, 30000);
+uhren(); setInterval(uhren, 30000); usSitzungHolen(); setInterval(usSitzungHolen, 60000);
 if (!location.hash) { try { const l = localStorage.getItem('terminalBild'); if (l && BILDSCHIRME[l]) history.replaceState(null, '', '#' + l); } catch {} }
 addEventListener('hashchange', bildWaehlen);
 bildWaehlen();

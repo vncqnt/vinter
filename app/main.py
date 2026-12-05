@@ -1123,6 +1123,48 @@ def session_route():
     return sitzung()
 
 
+@app.get("/api/live/fokus")
+def live_fokus_route(ticker: str = "SPY"):
+    """Ein Wert live: 1-Minuten-Kerzen, VWAP mit Bändern, Delta-Schätzung, Volumen gegen üblich, Profil (app/markt/live.py)."""
+    from .markt.live import fokus
+    if not re.fullmatch(r"[\^A-Za-z0-9.\-=]{1,15}", ticker or ""):
+        return {"fehler": "Unbekannter Ticker."}
+    try:
+        return fokus(ticker)
+    except Exception as f:
+        return {"fehler": f"Die Minutenkurse sind gerade nicht abrufbar ({type(f).__name__})."}
+
+
+@app.get("/api/live/sitzung")
+def live_sitzung_route():
+    """Laufende US-Sitzung im 23/5-Handel (Overnight, Vorbörse, Kernhandel, Nachbörse, Pause, zu) und die nächste."""
+    from .markt.live import sitzung_jetzt
+    try:
+        return sitzung_jetzt()
+    except Exception as f:
+        return {"fehler": type(f).__name__}
+
+
+@app.get("/api/live/markt")
+def live_markt_route():
+    """Ganzer S&P 500 jede Minute: Breite, Minuten-TICK, neue Hochs/Tiefs, Beiträge, Sektoren, Sprünge (app/markt/live.py)."""
+    from .markt.live import markt
+    try:
+        return markt()
+    except Exception as f:
+        return {"fehler": f"Die Marktdaten sind gerade nicht abrufbar ({type(f).__name__})."}
+
+
+@app.get("/api/live/krypto")
+def live_krypto_route():
+    """Bitcoin-Orderflow von Binance: Kauf-/Verkaufsdruck je Minute, große Trades, Orderbuch, Futures (app/markt/live.py)."""
+    from .markt.live import KRYPTO
+    try:
+        return KRYPTO.stand()
+    except Exception as f:
+        return {"fehler": f"Binance ist gerade nicht erreichbar ({type(f).__name__})."}
+
+
 @app.get("/api/aktivitaet")
 def aktivitaet_route():
     """Ungewöhnliche Aktivität in S&P 500 und Nasdaq 100 (app/markt/aktivitaet.py)."""
